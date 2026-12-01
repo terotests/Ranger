@@ -240,13 +240,61 @@ class PkgImport {
     if ((charAt a (n - 1)) == 47) {
       left = (substring a 0 (n - 1))
     }
-    if ((charAt b 0) == 47) {
+    if (PkgImport.isAbsPath(b)) {
       return b
     }
     return (left + "/" + b)
   }
 
-  sfn foldPath:string (path:string) {
+  ; `/x`, a backslash path and a Windows drive path `C:/x` are absolute: one
+  ; joined onto the working directory gave `C:/cwd/C:/x` on Windows.
+  sfn isAbsPath:boolean (p:string) {
+    def n:int (strlen p)
+    if (n == 0) {
+      return false
+    }
+    def c0:int (charAt p 0)
+    if ((c0 == 47) || (c0 == 92)) {
+      return true
+    }
+    if (n >= 2) {
+      if ((charAt p 1) == 58) {
+        if (((c0 >= 65) && (c0 <= 90)) || ((c0 >= 97) && (c0 <= 122))) {
+          return true
+        }
+      }
+    }
+    return false
+  }
+
+  ; the length of a Windows drive prefix (`C:`), 0 for any other path
+  sfn drivePrefix:int (p:string) {
+    if ((strlen p) >= 2) {
+      def c0:int (charAt p 0)
+      if ((charAt p 1) == 58) {
+        if (((c0 >= 65) && (c0 <= 90)) || ((c0 >= 97) && (c0 <= 122))) {
+          return 2
+        }
+      }
+    }
+    return 0
+  }
+
+  ; backslashes as `/`: Node's path functions on Windows answer backslashes
+  sfn forwardSlashes:string (p:string) {
+    def bs:string (strfromcode 92)
+    if ((indexOf p bs) < 0) {
+      return p
+    }
+    return (join (strsplit p bs) "/")
+  }
+
+  sfn foldPath:string (path0:string) {
+    ; `C:/a/../b` folds to `C:/b`: the drive is kept as the root
+    def slashed:string (PkgImport.forwardSlashes(path0))
+    def dl:int (PkgImport.drivePrefix(slashed))
+    def drive:string (substring slashed 0 dl)
+    def path:string (substring slashed dl (strlen slashed))
     def abs:boolean false
     if ((strlen path) > 0) {
       if ((charAt path 0) == 47) {
@@ -293,10 +341,10 @@ class PkgImport {
     }
     if (abs) {
       if ((strlen out) == 0) {
-        return "/"
+        return (drive + "/")
       }
     }
-    return out
+    return (drive + out)
   }
 
   sfn splitName:[string] (path:string) {

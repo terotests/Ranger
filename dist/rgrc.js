@@ -15234,12 +15234,52 @@ PkgImport.joinPath = function(a, b) {
   if ( a.charCodeAt(n - 1 ) == 47 ) {
     left = a.substring(0, n - 1 );
   }
-  if ( b.charCodeAt(0 ) == 47 ) {
+  if ( PkgImport.isAbsPath(b) ) {
     return b;
   }
   return (left + "/") + b;
 };
-PkgImport.foldPath = function(path) {
+PkgImport.isAbsPath = function(p) {
+  const n = p.length;
+  if ( n == 0 ) {
+    return false;
+  }
+  const c0 = p.charCodeAt(0 );
+  if ( c0 == 47 || c0 == 92 ) {
+    return true;
+  }
+  if ( n >= 2 ) {
+    if ( p.charCodeAt(1 ) == 58 ) {
+      if ( c0 >= 65 && c0 <= 90 || c0 >= 97 && c0 <= 122 ) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+PkgImport.drivePrefix = function(p) {
+  if ( p.length >= 2 ) {
+    const c0 = p.charCodeAt(0 );
+    if ( p.charCodeAt(1 ) == 58 ) {
+      if ( c0 >= 65 && c0 <= 90 || c0 >= 97 && c0 <= 122 ) {
+        return 2;
+      }
+    }
+  }
+  return 0;
+};
+PkgImport.forwardSlashes = function(p) {
+  const bs = String.fromCharCode(92);
+  if ( p.indexOf(bs) < 0 ) {
+    return p;
+  }
+  return p.split(bs).join("/");
+};
+PkgImport.foldPath = function(path0) {
+  const slashed = PkgImport.forwardSlashes(path0);
+  const dl = PkgImport.drivePrefix(slashed);
+  const drive = slashed.substring(0, dl );
+  const path = slashed.substring(dl, slashed.length );
   let abs = false;
   if ( path.length > 0 ) {
     if ( path.charCodeAt(0 ) == 47 ) {
@@ -15286,10 +15326,10 @@ PkgImport.foldPath = function(path) {
   };
   if ( abs ) {
     if ( out.length == 0 ) {
-      return "/";
+      return drive + "/";
     }
   }
-  return out;
+  return drive + out;
 };
 PkgImport.splitName = function(path) {
   let dir = ".";
@@ -23864,7 +23904,7 @@ class RangerFlowParser  {
       parser.parse(ctx.hasCompilerFlag("no-op-transform"));
       const rnode = parser.rootNode;
       const fullPath = (filePathIs + "/") + searchName;
-      const importFileDir = require("path").dirname(fullPath);
+      const importFileDir = ((p) => process.platform === "win32" ? p.split(String.fromCharCode(92)).join("/") : p)(require("path").dirname(fullPath));
       if ( importFileDir.length > 0 ) {
         rootCtx.libraryPaths.push(importFileDir);
       }
@@ -25512,7 +25552,7 @@ class RangerFlowParser  {
         const c = operatorsOf_17.readc95file_18(env, filePathIs, searchName);
         source_code = c;
         const fullPath = (filePathIs + "/") + searchName;
-        importFileDir = require("path").dirname(fullPath);
+        importFileDir = ((p) => process.platform === "win32" ? p.split(String.fromCharCode(92)).join("/") : p)(require("path").dirname(fullPath));
         if ( ctx.hasCompilerFlag("verbose") ) {
           console.log("  -> file read OK, importFileDir=" + importFileDir);
         }
@@ -82114,7 +82154,7 @@ class PkgFetch  {
   };
 }
 PkgFetch.findHttpTool = function(env) {
-  const idir = __dirname;
+  const idir = ((p) => process.platform === "win32" ? p.split(String.fromCharCode(92)).join("/") : p)(__dirname);
   if ( operatorsOf_17.filec95exists_18(env, idir, "git-http.mjs") ) {
     return idir + "/git-http.mjs";
   }
@@ -104740,7 +104780,7 @@ class VirtualCompiler  {
       the_file = params.values[0];
     }
     let root_file = the_file;
-    const root_dir = require("path").normalize(((operatorsOf_17.currentc95directory_47(env) + "/") + ("./")) + "/");
+    const root_dir = ((p) => process.platform === "win32" ? p.split(String.fromCharCode(92)).join("/") : p)(require("path").normalize(PkgImport.joinPath(operatorsOf_17.currentc95directory_47(env), ("./")) + "/"));
     const the_lang_file = "Lang.rgr";
     let the_lang = "es6";
     let the_target_dir = root_dir + "bin";
@@ -104752,8 +104792,8 @@ class VirtualCompiler  {
       the_target = outDir;
     }
     let langLibEnv = operatorsOf_17.envc95var_50(env, "RANGER_LIB");
-    const idir = __dirname;
-    langLibEnv = (((((((((require("path").normalize(idir) + ";") + require("path").normalize(idir + "/lib/")) + ";") + root_dir) + ";") + require("path").normalize(idir + "/../compiler/")) + ";") + require("path").normalize(idir + "/../lib/")) + ";") + langLibEnv;
+    const idir = ((p) => process.platform === "win32" ? p.split(String.fromCharCode(92)).join("/") : p)(__dirname);
+    langLibEnv = ((((((((((((p) => process.platform === "win32" ? p.split(String.fromCharCode(92)).join("/") : p)(require("path").normalize(idir))) + ";") + (((p) => process.platform === "win32" ? p.split(String.fromCharCode(92)).join("/") : p)(require("path").normalize(idir + "/lib/")))) + ";") + root_dir) + ";") + (((p) => process.platform === "win32" ? p.split(String.fromCharCode(92)).join("/") : p)(require("path").normalize(idir + "/../compiler/")))) + ";") + (((p) => process.platform === "win32" ? p.split(String.fromCharCode(92)).join("/") : p)(require("path").normalize(idir + "/../lib/")))) + ";") + langLibEnv;
     env.setEnv("RANGER_LIB", langLibEnv);
     const theFilePaths = this.possiblePaths(operatorsOf_17.envc95var_50(env, "RANGER_LIB"));
     const theFilePath = this.searchLib(theFilePaths, the_file);
@@ -104779,7 +104819,7 @@ class VirtualCompiler  {
       return res;
     }
     let langFileDirs = this.possiblePaths(this.getEnvVar("RANGER_LIB"));
-    const sourceFileDir = require("path").dirname((theFilePath + "/") + the_file);
+    const sourceFileDir = ((p) => process.platform === "win32" ? p.split(String.fromCharCode(92)).join("/") : p)(require("path").dirname((theFilePath + "/") + the_file));
     langFileDirs.push(sourceFileDir);
     const c = operatorsOf_17.readc95file_18(env, theFilePath, the_file);
     let mainSource = c;
@@ -104874,7 +104914,7 @@ class VirtualCompiler  {
                     the_target_dir = sc.string_value;
                     break;
                   case "relative_output_dir" : 
-                    the_target_dir = (operatorsOf_17.currentc95directory_47(env) + "/") + sc.string_value;
+                    the_target_dir = PkgImport.joinPath(operatorsOf_17.currentc95directory_47(env), sc.string_value);
                     break;
                   case "package" : 
                     package_name = sc.string_value;
@@ -104914,13 +104954,13 @@ class VirtualCompiler  {
     const dirParam = params.getParam("d");
     if ( (typeof(dirParam) !== "undefined" && dirParam != null )  ) {
       const dirGiven = dirParam;
-      if ( dirGiven.length > 0 && dirGiven.charCodeAt(0 ) == 47 ) {
+      if ( PkgImport.isAbsPath(dirGiven) ) {
         the_target_dir = dirGiven;
       } else {
         the_target_dir = (operatorsOf_17.currentc95directory_47(env) + "/") + dirGiven;
       }
     }
-    the_target_dir = require("path").normalize(the_target_dir);
+    the_target_dir = ((p) => process.platform === "win32" ? p.split(String.fromCharCode(92)).join("/") : p)(require("path").normalize(the_target_dir));
     comp_attrs["d"] = the_target_dir;
     const pLang = params.getParam("l");
     let autoDetectedTypeScript = false;
@@ -106015,7 +106055,7 @@ operatorsOf_17.readc95file_18 = function(env, path, name) {
 };
 operatorsOf_17.installc95directory_47 = function(env) {
   if ( env.use_real ) {
-    return __dirname;
+    return ((p) => process.platform === "win32" ? p.split(String.fromCharCode(92)).join("/") : p)(__dirname);
   }
   return "/";
 };
@@ -106034,7 +106074,7 @@ operatorsOf_17.envc95var_50 = function(env, name) {
 };
 operatorsOf_17.currentc95directory_47 = function(env) {
   if ( env.use_real ) {
-    return process.cwd();
+    return ((p) => process.platform === "win32" ? p.split(String.fromCharCode(92)).join("/") : p)(process.cwd());
   }
   return "/";
 };
