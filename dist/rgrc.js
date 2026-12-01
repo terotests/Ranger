@@ -15217,7 +15217,14 @@ PkgImport.cacheRoot = function() {
   if ( (typeof(homeHit) !== "undefined" && homeHit != null )  ) {
     const h = homeHit;
     if ( h.length > 0 ) {
-      return h + "/.cache/ranger/packages";
+      return PkgImport.forwardSlashes(h) + "/.cache/ranger/packages";
+    }
+  }
+  const profHit = process.env["USERPROFILE"];
+  if ( (typeof(profHit) !== "undefined" && profHit != null )  ) {
+    const up = profHit;
+    if ( up.length > 0 ) {
+      return PkgImport.forwardSlashes(up) + "/.cache/ranger/packages";
     }
   }
   return ".ranger-cache/packages";

@@ -1,0 +1,5 @@
+# Files are checked out as they are stored, on every system: Git for Windows'
+# default core.autocrlf=true wrote CRLF into the .sh scripts and the .rgr
+# sources (and into Lang.rgr's polyfills, so into generated code), while some
+# files are stored with CRLF on purpose.
+* -text

@@ -222,7 +222,15 @@ class PkgImport {
     if (!null? homeHit) {
       def h:string (unwrap homeHit)
       if ((strlen h) > 0) {
-        return (h + "/.cache/ranger/packages")
+        return ((PkgImport.forwardSlashes(h)) + "/.cache/ranger/packages")
+      }
+    }
+    ; Windows: no HOME outside Git Bash
+    def profHit@(optional):string (env_var "USERPROFILE")
+    if (!null? profHit) {
+      def up:string (unwrap profHit)
+      if ((strlen up) > 0) {
+        return ((PkgImport.forwardSlashes(up)) + "/.cache/ranger/packages")
       }
     }
     return ".ranger-cache/packages"
