@@ -104826,7 +104826,7 @@ class VirtualCompiler  {
       return res;
     }
     let langFileDirs = this.possiblePaths(this.getEnvVar("RANGER_LIB"));
-    const sourceFileDir = ((p) => process.platform === "win32" ? p.split(String.fromCharCode(92)).join("/") : p)(require("path").dirname((theFilePath + "/") + the_file));
+    const sourceFileDir = ((p) => process.platform === "win32" ? p.split(String.fromCharCode(92)).join("/") : p)(require("path").dirname(PkgImport.joinPath(theFilePath, PkgImport.forwardSlashes(the_file))));
     langFileDirs.push(sourceFileDir);
     const c = operatorsOf_17.readc95file_18(env, theFilePath, the_file);
     let mainSource = c;
