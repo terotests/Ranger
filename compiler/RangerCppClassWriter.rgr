@@ -187,7 +187,13 @@ class RangerCppClassWriter {
   fn WriteScalarValue:void (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
     switch node.value_type {
       case RangerNodeType.Double {
-        wr.out(("" + node.double_value) , false)
+        ; a whole double (1152921504606847000) needs a point: as an integer
+        ; literal it does not fit long and is a narrowing error in {...}
+        def ds:string ("" + node.double_value)
+        if (((indexOf ds ".") < 0) && ((indexOf ds "e") < 0) && ((indexOf ds "n") < 0) && ((indexOf ds "N") < 0)) {
+          ds = ds + ".0"
+        }
+        wr.out(ds , false)
       }
       case RangerNodeType.String {
         def s:string (this.escapeCppTrigraphs((this.EncodeString(node ctx wr))))
