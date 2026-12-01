@@ -1,0 +1,32 @@
+# The compiler on Windows: absolute and relative entry and -d paths in both
+# slash styles (scripts/windows-paths-test.mjs), with Node from PowerShell as
+# a Windows user runs it.
+name: windows paths
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - run: git config --global core.autocrlf true
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: compile with Windows paths
+        shell: pwsh
+        run: node scripts/windows-paths-test.mjs
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/windows-paths-test.mjs

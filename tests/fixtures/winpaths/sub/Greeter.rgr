@@ -1,0 +1,7 @@
+Import "deeper/Suffix.rgr"
+
+class Greeter {
+    fn hello:string (name:string) {
+        return ("hello " + name + (Suffix.mark()))
+    }
+}

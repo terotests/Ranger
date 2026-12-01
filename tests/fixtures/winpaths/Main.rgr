@@ -1,0 +1,13 @@
+; Windows path handling (.github/workflows/windows-paths.yml): an Import in a
+; folder that imports beside itself, compiled with absolute and relative -d
+; and entry paths in both slash styles.
+Import "sub/Greeter.rgr"
+
+class Main {
+    sfn main@(main):void () {
+        def g (new Greeter)
+        print (g.hello("Windows"))
+        print (normalize "a/b/../c")
+        print (path_dirname "a/b/c.txt")
+    }
+}
