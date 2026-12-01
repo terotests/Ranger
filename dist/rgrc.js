@@ -32231,7 +32231,11 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
   WriteScalarValue (node, ctx, wr) {
     switch (node.value_type ) { 
       case 2 : 
-        wr.out("" + node.double_value, false);
+        let ds = "" + node.double_value;
+        if ( ((ds.indexOf(".") < 0 && ds.indexOf("e") < 0) && ds.indexOf("n") < 0) && ds.indexOf("N") < 0 ) {
+          ds = ds + ".0";
+        }
+        wr.out(ds, false);
         break;
       case 4 : 
         const s = this.escapeCppTrigraphs(this.EncodeString(node, ctx, wr));
