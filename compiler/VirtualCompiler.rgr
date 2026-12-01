@@ -137,7 +137,7 @@ inline std::string rg_path_dirname(const std::string& p) {
 }
 ")
           )
-          es6 ( 'require("path").normalize(' (e 1) ')')
+          es6 ( '((p) => process.platform === "win32" ? p.split(String.fromCharCode(92)).join("/") : p)(require("path").normalize(' (e 1) '))')
           ranger ('( normalize ' (e 1) ' )')
           * ( "\"./\"")
       }
@@ -260,7 +260,7 @@ inline std::string rg_path_dirname(const std::string& p) {
           )
           ranger ( "( pathname " (e 1) " )" )
           * ( "\"./\"")
-          es6 ( "require('path').dirname(" (e 1) ")" )
+          es6 ( '((p) => process.platform === "win32" ? p.split(String.fromCharCode(92)).join("/") : p)(require("path").dirname(' (e 1) '))' )
           kotlin ( "rg_path_dirname(" (e 1) ")"
           (create_polyfill "
 fun rg_path_normalize(p: String): String {
@@ -720,7 +720,8 @@ class tester {
     ; used file is here, the path of the used file should be the first path
     def root_file the_file
 
-    def root_dir (normalize ((current_directory env) + "/" + (pathname the_file) + '/'))
+    ; an absolute entry path (`/x/a.rgr`, `C:\\x\\a.rgr`) is not under cwd
+    def root_dir (normalize ((PkgImport.joinPath((current_directory env) (pathname the_file))) + '/'))
 
     def the_lang_file:string "Lang.rgr"         ; (shell_arg 1)
     def the_lang:string "es6"              ; (shell_arg 2)
@@ -777,7 +778,8 @@ class tester {
     def langFileDirs (this.possiblePaths( (this.getEnvVar("RANGER_LIB")) ))
 
     ; Add the source file's directory to library paths for relative imports
-    def sourceFileDir (path_dirname (theFilePath + "/" + the_file))
+    ; an absolute entry (`D:\\x\\a.rgr`) is not below the search path it was found on
+    def sourceFileDir (path_dirname (PkgImport.joinPath(theFilePath (PkgImport.forwardSlashes(the_file)))))
     push langFileDirs sourceFileDir
 
     def c:string (read_file env theFilePath the_file)    
@@ -885,7 +887,7 @@ class tester {
                     the_target_dir = sc.string_value
                   }
                   case "relative_output_dir" {
-                    the_target_dir = (current_directory env) + "/" + sc.string_value
+                    the_target_dir = (PkgImport.joinPath((current_directory env) sc.string_value))
                   }
                   case "package" {
                     package_name = sc.string_value
@@ -929,7 +931,8 @@ class tester {
       ; -d=/abs/path is already where the caller means; joining it onto the
       ; working directory wrote the whole tree under cwd + the absolute path.
       def dirGiven:string (unwrap dirParam)
-      if (((strlen dirGiven) > 0) && ((charAt dirGiven 0) == 47)) {
+      ; `-d=C:/x` (Windows) is absolute as well
+      if (PkgImport.isAbsPath(dirGiven)) {
         the_target_dir = dirGiven
       } {
         the_target_dir = ((current_directory env) + "/"  + dirGiven)  ; (shell_arg 3)

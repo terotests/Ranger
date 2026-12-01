@@ -2336,7 +2336,7 @@ inline std::string rg_path_dirname(const std::string& p) {
 }
 ")
                 )
-                es6 ( 'require("path").normalize(' (e 1) ')')
+                es6 ( '((p) => process.platform === "win32" ? p.split(String.fromCharCode(92)).join("/") : p)(require("path").normalize(' (e 1) '))')
                 kotlin ( "rg_path_normalize(" (e 1) ")"
                 (create_polyfill "
 fun rg_path_normalize(p: String): String {
@@ -2649,7 +2649,7 @@ inline std::string rg_path_dirname(const std::string& p) {
 }
 ")
                 )
-                es6 ( 'require("path").dirname(' (e 1) ')')
+                es6 ( '((p) => process.platform === "win32" ? p.split(String.fromCharCode(92)).join("/") : p)(require("path").dirname(' (e 1) '))')
                 kotlin ( "rg_path_dirname(" (e 1) ")"
                 (create_polyfill "
 fun rg_path_normalize(p: String): String {
@@ -2964,7 +2964,7 @@ inline std::string rg_path_dirname(const std::string& p) {
 }
 ")
                 )
-                es6 ( "__dirname" )
+                es6 ( '((p) => process.platform === "win32" ? p.split(String.fromCharCode(92)).join("/") : p)(__dirname)' )
                 kotlin ( "rg_install_directory()"
                 (create_polyfill "
 fun rg_path_normalize(p: String): String {
@@ -3164,7 +3164,7 @@ fn rg_install_directory() -> String {
         current_directory         cmdArg:string () {
             templates {
                 llvm ( "(current_directory)" )
-                es6 ( "process.cwd()" )
+                es6 ( '((p) => process.platform === "win32" ? p.split(String.fromCharCode(92)).join("/") : p)(process.cwd())' )
                 rust ( "std::env::current_dir().map(|p| p.to_string_lossy().to_string()).unwrap_or_default()" )
                 python ( "os.getcwd()" (imp "os") )
                 dart ( "Directory.current.path" (imp "dart:io") )
