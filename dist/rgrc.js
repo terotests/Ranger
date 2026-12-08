@@ -51158,6 +51158,22 @@ class RangerCSharpClassWriter  extends RangerGenericClassWriter {
       }
     }
   };
+  csNothingExtends (cl, ctx) {
+    if ( ((cl.is_template || cl.is_generic_instance) || cl.is_trait) || cl.is_interface ) {
+      return false;
+    }
+    const all = ctx.getClasses();
+    // Loop start
+    for ( const c of all) {
+      // Loop start
+      for ( const pn of c.extends_classes) {
+        if ( pn == cl.name ) {
+          return false;
+        }
+      }
+    }
+    return true;
+  };
   writeCSharpTraitInterfaces (ctx, wr) {
     if ( this.csharp_traits_written ) {
       return;
@@ -51841,8 +51857,11 @@ class RangerCSharpClassWriter  extends RangerGenericClassWriter {
         wr.out("public ", false);
       }
     }
-    wr.out(("class " + this.csClassRef(cl, ctx)) + " ", false);
     const csUnions = this.unionInterfacesOf(cl, ctx);
+    if ( csUnions.length > 0 && this.csNothingExtends(cl, ctx) ) {
+      wr.out("sealed ", false);
+    }
+    wr.out(("class " + this.csClassRef(cl, ctx)) + " ", false);
     const csIfaces = this.csTraits.basesOf(cl, ctx);
     let csBases = 0;
     if ( cl.extends_classes.length > 0 ) {
@@ -92268,6 +92287,7 @@ class RustLower  {
     this.memberUnsafe = {};
     this.genNames = {};
     this.mutrefLocals = {};
+    this.mutBorrowed = {};
     this.cloneClass = "RsClone";
     this.genOut = [];
     this.hoisted = [];     /* note: unused */
@@ -92290,6 +92310,10 @@ class RustLower  {
     this.plainMemo = {};
     this.clonerOut = [];
     this.writtenCases = {};
+    this.writtenFields = {};
+    this.writesScanned = false;
+    this.sharedMemo = {};
+    this.sharedCloneBody = {};
     this.moduleDoc = new RustDocInfo();
     this.docExamples = {};
     this.fnNameOverride = "";
@@ -92304,6 +92328,7 @@ class RustLower  {
     this.armBefore = [];
     this.armAcc = [];
     this.armAny = false;
+    this.switchN = 0;
     this.refMutBind = false;
     this.backOf = {};
     this.caseOfVar = {};
@@ -92335,6 +92360,21 @@ class RustLower  {
       this.localReserved[on] = true;
     }
   }
+  scanMutBorrowed (n) {
+    if ( (n.kind == "unary" && n.name == "&mut") && n.kids.length > 0 ) {
+      const pe = n.kid(0);
+      if ( pe.kind == "path_expr" && pe.kids.length > 0 ) {
+        const pp = pe.kid(0);
+        if ( pp.kind == "path" && pp.kids.length == 1 ) {
+          this.mutBorrowed[this.lastSeg(pp)] = true;
+        }
+      }
+    }
+    // Loop start
+    for ( const c of n.kids) {
+      this.scanMutBorrowed(c);
+    }
+  };
   err (n, msg) {
     this.errors.push((((((this.fileName + ":") + ((n.line).toString())) + ":") + ((n.col).toString())) + ": ") + msg);
   };
@@ -95322,6 +95362,25 @@ class RustLower  {
     for ( const g of this.genOut) {
       parts.push(g);
     }
+    // Loop start
+    for ( const scn of this.structOrder) {
+      if ( ( typeof(this.sharedCloneBody[scn] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.sharedCloneBody, scn) ) ) {
+        const smark = ("@@rs_sclone:" + scn) + "@@";
+        const sst = ( Object.prototype.hasOwnProperty.call(this.structs, scn) ? this.structs[scn] : undefined );
+        let sbody = ( Object.prototype.hasOwnProperty.call(this.sharedCloneBody, scn) ? this.sharedCloneBody[scn] : undefined );
+        if ( this.neverWrittenStruct(sst, true) ) {
+          sbody = "    return this";
+        }
+        let pj = 0;
+        while (pj < parts.length) {
+          const ptxt = parts[pj];
+          if ( ptxt.includes(smark) ) {
+            parts[pj] = ptxt.split(smark).join(sbody);
+          }
+          pj = pj + 1;
+        };
+      }
+    }
     if ( this.clonerOut.length > 0 ) {
       parts.push(((("class " + this.cloneClass) + " {\n") + this.clonerOut.join("\n")) + "\n}");
     }
@@ -95386,6 +95445,133 @@ class RustLower  {
     }
     impl.push("}" + RustDocReader.tail(implDoc, ""));
     return impl.join("\n");
+  };
+  shareTarget () {
+    return ((((this.target == "csharp" || this.target == "java7") || this.target == "kotlin") || this.target == "es6") || this.target == "go") || this.target == "dart";
+  };
+  noteFieldChain (n) {
+    let cur = n;
+    let depth = 0;
+    while (depth < 64) {
+      depth = depth + 1;
+      const k = cur.kind;
+      if ( k == "field" ) {
+        this.writtenFields[cur.name] = true;
+        cur = cur.kid(0);
+        continue;
+      }
+      if ( ((k == "index" || k == "paren") || k == "unary" && cur.name == "*") || k == "method" ) {
+        if ( cur.kids.length == 0 ) {
+          return;
+        }
+        cur = cur.kid(0);
+        continue;
+      }
+      return;
+    };
+  };
+  scanWrites (n) {
+    const k = n.kind;
+    if ( k == "assign" && n.kids.length > 0 ) {
+      this.noteFieldChain(n.kid(0));
+    }
+    if ( (k == "unary" && (n.name == "&mut" || n.name == "&raw")) && n.kids.length > 0 ) {
+      this.noteFieldChain(n.kid(0));
+    }
+    if ( k == "pat_field" ) {
+      this.writtenFields[n.name] = true;
+    }
+    // Loop start
+    for ( const c of n.kids) {
+      this.scanWrites(c);
+    }
+  };
+  ensureWritesScanned () {
+    if ( this.writesScanned ) {
+      return;
+    }
+    this.writesScanned = true;
+    // Loop start
+    for ( const r of this.modRoots) {
+      this.scanWrites(r);
+    }
+  };
+  neverWrittenType (t, withCases) {
+    if ( (t.weak || t.isRef) || t.isMutRef ) {
+      return false;
+    }
+    const k = t.kind;
+    if ( t.shared ) {
+      return true;
+    }
+    if ( ((k == "int" || k == "double") || k == "bool") || k == "string" ) {
+      return true;
+    }
+    if ( k == "named" && t.args.length == 0 ) {
+      if ( ( typeof(this.structs[t.name] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.structs, t.name) ) ) {
+        return this.neverWrittenStruct(( Object.prototype.hasOwnProperty.call(this.structs, t.name) ? this.structs[t.name] : undefined ), withCases);
+      }
+      if ( ( typeof(this.enums[t.name] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.enums, t.name) ) ) {
+        const e = ( Object.prototype.hasOwnProperty.call(this.enums, t.name) ? this.enums[t.name] : undefined );
+        if ( e.plain ) {
+          return true;
+        }
+        if ( e.generics.length > 0 ) {
+          return false;
+        }
+        // Loop start
+        for ( const m of e.methods) {
+          if ( m.selfMut ) {
+            return false;
+          }
+        }
+        // Loop start
+        for ( let vi = 0; vi < e.variants.length; vi++) {
+          var v = e.variants[vi];
+          if ( withCases && ( typeof(this.writtenCases[((e.name + ".") + v.name)] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.writtenCases, (e.name + ".") + v.name) ) ) {
+            return false;
+          }
+          // Loop start
+          for ( const vf of v.fields) {
+            if ( false == this.neverWrittenType(vf.ty, withCases) ) {
+              return false;
+            }
+          }
+        }
+        return true;
+      }
+    }
+    return false;
+  };
+  neverWrittenStruct (s, withCases) {
+    let key = s.name;
+    if ( withCases ) {
+      key = s.name + "+";
+    }
+    if ( ( typeof(this.sharedMemo[key] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.sharedMemo, key) ) ) {
+      return ( Object.prototype.hasOwnProperty.call(this.sharedMemo, key) ? this.sharedMemo[key] : undefined );
+    }
+    this.sharedMemo[key] = false;
+    let r = true;
+    if ( ((s.rgr || s.generics.length > 0) || s.fields.length == 0) || false == this.shareTarget() ) {
+      r = false;
+    }
+    if ( r ) {
+      if ( false == s.derivesTrait("Clone") && false == s.derivesTrait("Copy") ) {
+        r = false;
+      }
+    }
+    if ( r ) {
+      this.ensureWritesScanned();
+      // Loop start
+      for ( const f of s.fields) {
+        if ( r && (( typeof(this.writtenFields[f.name] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.writtenFields, f.name) ) || false == this.neverWrittenType(f.ty, withCases)) ) {
+          r = false;
+        }
+      }
+    }
+    this.sharedMemo[key] = r;
+    return r;
   };
   emitEnumShape (e) {
     if ( e.generics.length > 0 ) {
@@ -95660,13 +95846,23 @@ class RustLower  {
         }
         lines.push(((("    return (new " + cname) + "(") + args.join(" ")) + "))");
       } else {
-        lines.push((("    def c:" + cname) + " (new ") + (cname + ")"));
+        let body = [];
+        body.push((("    def c:" + cname) + " (new ") + (cname + ")"));
         // Loop start
         for ( const f5 of s.fields) {
           const fnm = this.fieldName(f5.name);
-          lines.push((("    c." + fnm) + " = ") + this.cloneCode(("this." + fnm), this.subst(f5.ty, this.genericEnv)));
+          body.push((("    c." + fnm) + " = ") + this.cloneCode(("this." + fnm), this.subst(f5.ty, this.genericEnv)));
         }
-        lines.push("    return c");
+        body.push("    return c");
+        if ( cname == this.className(s.name) && this.neverWrittenStruct(s, false) ) {
+          this.sharedCloneBody[s.name] = body.join("\n");
+          lines.push(("@@rs_sclone:" + s.name) + "@@");
+        } else {
+          // Loop start
+          for ( const bl of body) {
+            lines.push(bl);
+          }
+        }
       }
       lines.push("  }");
     }
@@ -96240,6 +96436,8 @@ class RustLower  {
     this.scope = new RsScope();
     let noMutref = {};
     this.mutrefLocals = noMutref;
+    let noBorrowed = {};
+    this.mutBorrowed = noBorrowed;
     let fresh = {};
     this.used = fresh;
     this.tmpN = 0;
@@ -96273,6 +96471,9 @@ class RustLower  {
       return "";
     }
     this.beginFn();
+    if ( this.target == "csharp" && ((typeof(f.node) !== "undefined" && f.node != null ) ) ) {
+      this.scanMutBorrowed(f.node);
+    }
     this.selfType = owner;
     let fret = this.subst(f.ret, this.genericEnv);
     const isFmt = f.name == "fmt" && (f.fromTrait == "Display" || f.fromTrait == "Debug");
@@ -96590,7 +96791,16 @@ class RustLower  {
             }
           }
         }
-        this.out.line((("def " + this.declText(bn, t)) + " ") + c.code);
+        if ( (((((((this.target == "csharp" && t.kind == "string") && false == t.shared) && false == t.isRef) && false == t.isMutRef) && false == this.isRcString(t)) && pat.hasMod("mut")) && false == pat.hasMod("ref")) && ( typeof(this.mutBorrowed[pat.name] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.mutBorrowed, pat.name) ) ) {
+          const sbn = l2.rname + "_box";
+          this.used[sbn] = true;
+          const sbc = this.boxClass(t);
+          this.out.line(((("def " + sbn) + ":") + sbc) + ((" (new " + sbc) + ")"));
+          this.out.line((sbn + ".v = ") + c.code);
+          l2.rname = sbn + ".v";
+        } else {
+          this.out.line((("def " + this.declText(bn, t)) + " ") + c.code);
+        }
       }
       let initM = init;
       while (initM.kind == "unary" || initM.kind == "paren") {
@@ -97145,35 +97355,50 @@ class RustLower  {
   };
   afterLoop () {
     const n = this.loopFlags.length;
-    const flag = this.loopFlags[(n - 1)];
-    if ( flag == "" ) {
+    const flags = this.loopFlags[(n - 1)];
+    if ( flags == "" ) {
       return;
     }
-    const kind = this.loopFlagKind[(n - 1)];
-    const target_1 = this.flagTarget(flag);
-    const depth = this.loopIndexOf(target_1);
-    if ( depth == n - 2 ) {
-      if ( kind == "break" ) {
+    const kinds = this.loopFlagKind[(n - 1)].split(",");
+    const fl = flags.split(",");
+    // Loop start
+    for ( let fi = 0; fi < fl.length; fi++) {
+      var flag = fl[fi];
+      const kind = kinds[fi];
+      const target_1 = this.flagTarget(flag);
+      const depth = this.loopIndexOf(target_1);
+      if ( depth == n - 2 ) {
         this.out.line(("if " + flag) + " {");
         this.out.line(("  " + flag) + " = false");
-        this.out.line("  break");
+        this.out.line("  " + kind);
         this.out.line("}");
       } else {
         this.out.line(("if " + flag) + " {");
-        this.out.line(("  " + flag) + " = false");
-        this.out.line("  continue");
+        this.out.line("  break");
         this.out.line("}");
-      }
-    } else {
-      this.out.line(("if " + flag) + " {");
-      this.out.line("  break");
-      this.out.line("}");
-      const up = n - 2;
-      if ( up >= 0 ) {
-        this.loopFlags[up] = flag;
-        this.loopFlagKind[up] = kind;
+        const up = n - 2;
+        if ( up >= 0 ) {
+          this.addLoopFlag(up, flag, kind);
+        }
       }
     }
+  };
+  addLoopFlag (level, flag, kind) {
+    const cur = this.loopFlags[level];
+    if ( cur == "" ) {
+      this.loopFlags[level] = flag;
+      this.loopFlagKind[level] = kind;
+      return;
+    }
+    const have = cur.split(",");
+    // Loop start
+    for ( const h of have) {
+      if ( h == flag ) {
+        return;
+      }
+    }
+    this.loopFlags[level] = (cur + ",") + flag;
+    this.loopFlagKind[level] = (this.loopFlagKind[level] + ",") + kind;
   };
   flagTarget (flag) {
     if ( ( typeof(this.flagTargets[flag] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.flagTargets, flag) ) ) {
@@ -97206,6 +97431,13 @@ class RustLower  {
         return;
       }
     }
+    while (target_1 >= 0 && this.isSwitchLevel(this.loopLabels[target_1])) {
+      target_1 = target_1 - 1;
+    };
+    if ( target_1 < 0 ) {
+      this.err(e, "`break` outside a loop");
+      return;
+    }
     if ( e.kids.length > 0 ) {
       const _var = this.loopVals[target_1];
       if ( _var == "" ) {
@@ -97237,7 +97469,22 @@ class RustLower  {
         return;
       }
     }
-    if ( target_1 == n - 1 ) {
+    while (target_1 >= 0 && this.isSwitchLevel(this.loopLabels[target_1])) {
+      target_1 = target_1 - 1;
+    };
+    if ( target_1 < 0 ) {
+      this.err(e, "`continue` outside a loop");
+      return;
+    }
+    let direct = true;
+    let lj = target_1 + 1;
+    while (lj < n) {
+      if ( false == this.isSwitchLevel(this.loopLabels[lj]) ) {
+        direct = false;
+      }
+      lj = lj + 1;
+    };
+    if ( direct ) {
       this.out.line("continue");
       return;
     }
@@ -97245,13 +97492,28 @@ class RustLower  {
   };
   labelledExit (target, kind) {
     const n = this.loopLabels.length;
-    const flag = this.tmp(kind);
-    this.flagTargets[flag] = this.loopLabels[target];
-    this.pendingFlags.push(flag);
+    const tlabel = this.loopLabels[target];
+    let flag = "";
+    const cur = this.loopFlags[(n - 1)];
+    if ( cur != "" ) {
+      const have = cur.split(",");
+      const hk = this.loopFlagKind[(n - 1)].split(",");
+      // Loop start
+      for ( let hi = 0; hi < have.length; hi++) {
+        var h = have[hi];
+        if ( (hk[hi] == kind && this.flagTarget(h) == tlabel) && this.loopIndexOf(tlabel) == target ) {
+          flag = h;
+        }
+      }
+    }
+    if ( flag == "" ) {
+      flag = this.tmp(kind);
+      this.flagTargets[flag] = tlabel;
+      this.pendingFlags.push(flag);
+    }
     this.out.line(flag + " = true");
     this.out.line("break");
-    this.loopFlags[n - 1] = flag;
-    this.loopFlagKind[n - 1] = kind;
+    this.addLoopFlag(n - 1, flag, kind);
   };
   forNeedsChain (iter) {
     let cur = iter;
@@ -97817,6 +98079,9 @@ class RustLower  {
     if ( i >= arms.length ) {
       return;
     }
+    if ( i == 0 && this.lowerArmsSwitch(arms, subj, t, mode, _var, at) ) {
+      return;
+    }
     const arm = arms[i];
     const pat = arm.kid(0);
     const guard = arm.kid(1);
@@ -97859,6 +98124,137 @@ class RustLower  {
       this.out.dedent();
     }
     this.out.line("}");
+  };
+  switchValue (pat, t) {
+    const k = pat.kind;
+    if ( (k != "pat_lit" && k != "pat_ident") && k != "pat_path" ) {
+      return "";
+    }
+    const c = this.patCond(pat, "@@S", t);
+    if ( c.startsWith("(@@S == ") == false ) {
+      return "";
+    }
+    if ( c.endsWith(")") == false ) {
+      return "";
+    }
+    let v = c.substring(8, c.length - 1 );
+    if ( v.startsWith("(") && v.endsWith(")") ) {
+      v = v.substring(1, v.length - 1 );
+    }
+    const n = v.length;
+    if ( n == 0 ) {
+      return "";
+    }
+    let j = 0;
+    if ( v.substring(0, 1 ) == "-" ) {
+      j = 1;
+    }
+    if ( j >= n ) {
+      return "";
+    }
+    while (j < n) {
+      const ch = v.substring(j, j + 1 );
+      if ( ("0123456789".indexOf(ch)) < 0 ) {
+        return "";
+      }
+      j = j + 1;
+    };
+    return v;
+  };
+  isSwitchLevel (label) {
+    return label.startsWith("#sw");
+  };
+  lowerArmsSwitch (arms, subj, t, mode, _var, at) {
+    if ( ((this.target != "csharp" || t.kind != "int") || t.isRef) || t.isMutRef ) {
+      return false;
+    }
+    if ( arms.length < 6 ) {
+      return false;
+    }
+    let caseVals = [];
+    let caseArms = [];
+    let rest = [];
+    let seen = {};
+    let blocked = false;
+    const nArms = arms.length;
+    // Loop start
+    for ( const arm of arms) {
+      const pat = arm.kid(0);
+      const guard = arm.kid(1);
+      if ( blocked ) {
+        rest.push(arm);
+        continue;
+      }
+      if ( false == guard.isNone() ) {
+        blocked = true;
+        rest.push(arm);
+        continue;
+      }
+      const v = this.switchValue(pat, t);
+      if ( v != "" ) {
+        if ( ( typeof(seen[v] ) != "undefined" && Object.prototype.hasOwnProperty.call(seen, v) ) ) {
+          rest.push(arm);
+        } else {
+          seen[v] = true;
+          caseVals.push(v);
+          caseArms.push(arm);
+        }
+        continue;
+      }
+      if ( pat.kind == "pat_or" ) {
+        let allLit = true;
+        // Loop start
+        for ( const alt of pat.kids) {
+          const av = this.switchValue(alt, t);
+          if ( av == "" ) {
+            allLit = false;
+          } else {
+            seen[av] = true;
+          }
+        }
+        if ( false == allLit ) {
+          blocked = true;
+        }
+        rest.push(arm);
+        continue;
+      }
+      blocked = true;
+      rest.push(arm);
+    }
+    if ( caseArms.length < 4 ) {
+      return false;
+    }
+    this.switchN = this.switchN + 1;
+    this.pushLoop("#sw" + ((this.switchN).toString()), "");
+    this.out.line(("switch " + subj) + " {");
+    this.out.indent();
+    // Loop start
+    for ( let ci = 0; ci < caseArms.length; ci++) {
+      var carm = caseArms[ci];
+      this.out.line(("case " + caseVals[ci]) + " {");
+      this.out.indent();
+      this.pushScope();
+      const body = carm.kid(2);
+      this.bindPatternRef(carm.kid(0), subj, t, this.matchMut);
+      this.movedRestore(this.armBefore);
+      this.lowerValueTo(body, mode, _var);
+      this.armEnd(body);
+      this.popScope();
+      this.out.dedent();
+      this.out.line("}");
+    }
+    if ( rest.length > 0 ) {
+      this.out.line("default {");
+      this.out.indent();
+      this.lowerArms(rest, 0, subj, t, mode, _var, at);
+      this.out.dedent();
+      this.out.line("}");
+    }
+    this.out.dedent();
+    this.out.line("}");
+    this.afterLoop();
+    this.popLoop();
+    return true;
   };
   patCond (pat, subj, t) {
     const k = pat.kind;

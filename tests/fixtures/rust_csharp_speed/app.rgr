@@ -1,0 +1,7 @@
+Import "speed.rs"
+
+class App {
+    sfn m@(main):void () {
+        print (Speed.run())
+    }
+}

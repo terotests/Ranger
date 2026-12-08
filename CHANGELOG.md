@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Rust front-end: a loop left by two labelled exits checks both.** Only
+  the last `break 'outer` / `continue 'outer` flag of a loop was tested after
+  it, so an earlier one fell through to the code after the inner loop.
 - **C#: U+2028, U+2029 and U+0085 in a string literal are written as `\u`
   escapes.** The C# lexer reads them as new-line characters, so a raw one
   ended the literal ("Newline in constant").
@@ -22,6 +25,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   list of the whole string's code points.
 
 ### Performance
+
+- **C# (Rust front-end): CErXes on .NET about twice as fast** (JSZip
+  18.6 s -> 9.7 s, ExcelJS 27 s -> 18 s, the CPU set 1.3-2.3x).
+  - A Clone struct whose fields no code assigns, borrows `&mut` or binds by
+    a struct pattern, and whose fields are such values too, answers itself
+    from rs_clone on the reference targets (C#, Java, Kotlin, Go, JS, Dart):
+    every copy of a Copy struct allocated a new object.
+  - C#: a `let mut s = String…` that `&mut s` hands to functions is kept in
+    its RsBox_string from the start (boxing a copy per call made building a
+    string by `push_cp(&mut s, c)` quadratic).
+  - C#: `RgU8.Len` keeps the UTF-8 length of the last 8 long strings.
+  - C#: a match on an integer with many literal arms is a `switch` (a jump
+    table, not an if / else chain); a `break` or labelled `continue` in an
+    arm leaves its loop through a flag.
+  - C#: a union case nothing extends is `sealed` (`x is Case` is one type
+    handle compare).
 
 - **C# (Rust front-end): no quadratic string work.** `s.len()`,
   `s.as_bytes()[i]` and `for b in s.bytes()` encoded the whole string to

@@ -84,6 +84,21 @@ class RangerCSharpClassWriter {
     }
   }
 
+  fn csNothingExtends:boolean (cl:RangerAppClassDesc ctx:RangerAppWriterContext) {
+    if (cl.is_template || cl.is_generic_instance || cl.is_trait || cl.is_interface) {
+      return false
+    }
+    def all:[RangerAppClassDesc] (ctx.getClasses())
+    for all c:RangerAppClassDesc i {
+      for c.extends_classes pn:string j {
+        if (pn == cl.name) {
+          return false
+        }
+      }
+    }
+    return true
+  }
+
   ; A behaviour-only trait named as a type, as a C# interface. The mixin copy
   ; still gives each consumer its own body; this makes the name a type, and
   ; those bodies are the implementations. C# interface members are implicitly
@@ -899,9 +914,16 @@ class RangerCSharpClassWriter {
         wr.out('public ' false)
       }
     }
+    def csUnions:[string] (this.unionInterfacesOf((unwrap cl) ctx))
+    ; a case of a union that nothing extends is `sealed`: the JIT then tests
+    ; `x is Case` by comparing one type handle, where it called
+    ; CastHelpers.IsInstanceOfClass to walk the class chain (every match on
+    ; a data enum tests its cases this way)
+    if (((array_length csUnions) > 0) && (this.csNothingExtends((unwrap cl) ctx))) {
+      wr.out('sealed ' false)
+    }
     ; a generic form is declared as the template over its parameters
     wr.out(('class ' + (this.csClassRef((unwrap cl) ctx)) + ' ') false )
-    def csUnions:[string] (this.unionInterfacesOf((unwrap cl) ctx))
     ; …and the behaviour-only traits this class `does` that something names as
     ; a type. Both are interfaces, and C# takes the base class first.
     def csIfaces:[string] (csTraits.basesOf((unwrap cl) ctx))
