@@ -130,6 +130,24 @@ class RustLower {
   def genNames:[string:boolean]
   ; C++ `&mut` parameters taken as `T&` (@(mutref)) in the current function
   def mutrefLocals:[string:boolean]
+  ; C#: the locals of the function being lowered that a `&mut x` hands to a
+  ; function (scanMutBorrowed)
+  def mutBorrowed:[string:boolean]
+
+  fn scanMutBorrowed:void (n:RustNode) {
+    if ((n.kind == "unary") && (n.name == "&mut") && ((array_length n.kids) > 0)) {
+      def pe:RustNode (n.kid(0))
+      if ((pe.kind == "path_expr") && ((array_length pe.kids) > 0)) {
+        def pp:RustNode (pe.kid(0))
+        if ((pp.kind == "path") && ((array_length pp.kids) == 1)) {
+          set mutBorrowed (this.lastSeg(pp)) true
+        }
+      }
+    }
+    for n.kids c:RustNode i {
+      this.scanMutBorrowed(c)
+    }
+  }
   ; the class holding this lowering's collection clone/debug helpers: another
   ; `.rs` crate lowered into the same program has its own (FlowImport)
   def cloneClass:string "RsClone"
@@ -3512,6 +3530,25 @@ class RustLower {
     for genOut g:string k {
       push parts g
     }
+    ; rs_clone of a struct nothing writes into: the same object
+    for structOrder scn:string sci {
+      if (has sharedCloneBody scn) {
+        def smark:string (("@@rs_sclone:" + scn) + "@@")
+        def sst:RsStruct (unwrap (get structs scn))
+        def sbody:string (unwrap (get sharedCloneBody scn))
+        if (this.neverWrittenStruct(sst true)) {
+          sbody = "    return this"
+        }
+        def pj:int 0
+        while (pj < (array_length parts)) {
+          def ptxt:string (itemAt parts pj)
+          if (contains ptxt smark) {
+            set_at parts pj (replace ptxt smark sbody)
+          }
+          pj = pj + 1
+        }
+      }
+    }
     if ((array_length clonerOut) > 0) {
       push parts (((("class " + cloneClass) + " {\n") + (join clonerOut "\n")) + "\n}")
     }
@@ -3588,6 +3625,150 @@ class RustLower {
 
   ; `Enum.Variant` of each enum variant a `ref mut` binding writes a field of
   def writtenCases:[string:boolean]
+
+  ; ------------------------------------------- structs no code writes into
+
+  ; A Clone struct whose fields no code assigns, borrows `&mut` or binds by a
+  ; struct pattern, and whose fields are themselves such values (numbers,
+  ; strings, `Rc`s, enums nothing writes into), never changes after it is
+  ; made: on a target where a class is a reference, its rs_clone gives the
+  ; same object instead of a new one (no allocation per copy of a Copy
+  ; struct). The answer needs every function lowered (writtenCases), so the
+  ; struct writes a marker that emitAll replaces.
+  def writtenFields:[string:boolean]
+  def writesScanned:boolean false
+  def sharedMemo:[string:boolean]
+  def sharedCloneBody:[string:string]
+
+  fn shareTarget:boolean () {
+    return ((target == "csharp") || (target == "java7") || (target == "kotlin") || (target == "es6") || (target == "go") || (target == "dart"))
+  }
+
+  fn noteFieldChain:void (n:RustNode) {
+    def cur:RustNode n
+    def depth:int 0
+    while (depth < 64) {
+      depth = depth + 1
+      def k:string cur.kind
+      if (k == "field") {
+        set writtenFields cur.name true
+        cur = (cur.kid(0))
+        continue
+      }
+      if ((k == "index") || (k == "paren") || ((k == "unary") && (cur.name == "*")) || (k == "method")) {
+        if ((array_length cur.kids) == 0) {
+          return
+        }
+        cur = (cur.kid(0))
+        continue
+      }
+      return
+    }
+  }
+
+  fn scanWrites:void (n:RustNode) {
+    def k:string n.kind
+    if ((k == "assign") && ((array_length n.kids) > 0)) {
+      this.noteFieldChain((n.kid(0)))
+    }
+    if ((k == "unary") && ((n.name == "&mut") || (n.name == "&raw")) && ((array_length n.kids) > 0)) {
+      this.noteFieldChain((n.kid(0)))
+    }
+    if (k == "pat_field") {
+      set writtenFields n.name true
+    }
+    for n.kids c:RustNode i {
+      this.scanWrites(c)
+    }
+  }
+
+  fn ensureWritesScanned:void () {
+    if writesScanned {
+      return
+    }
+    writesScanned = true
+    for modRoots r:RustNode i {
+      this.scanWrites(r)
+    }
+  }
+
+  ; withCases: also require that no `ref mut` binding wrote into an enum
+  ; variant (known only once every function is lowered)
+  fn neverWrittenType:boolean (t:RsType withCases:boolean) {
+    if (t.weak || t.isRef || t.isMutRef) {
+      return false
+    }
+    def k:string t.kind
+    if (t.shared) {
+      ; Rc::clone shares on every target anyway
+      return true
+    }
+    if ((k == "int") || (k == "double") || (k == "bool") || (k == "string")) {
+      return true
+    }
+    if ((k == "named") && ((array_length t.args) == 0)) {
+      if (has structs t.name) {
+        return (this.neverWrittenStruct((unwrap (get structs t.name)) withCases))
+      }
+      if (has enums t.name) {
+        def e:RsEnum (unwrap (get enums t.name))
+        if e.plain {
+          return true
+        }
+        if ((array_length e.generics) > 0) {
+          return false
+        }
+        for e.methods m:RsFn mi {
+          if m.selfMut {
+            return false
+          }
+        }
+        for e.variants v:RsVariant vi {
+          if (withCases && (has writtenCases ((e.name + ".") + v.name))) {
+            return false
+          }
+          for v.fields vf:RsField fi {
+            if (false == (this.neverWrittenType(vf.ty withCases))) {
+              return false
+            }
+          }
+        }
+        return true
+      }
+    }
+    return false
+  }
+
+  fn neverWrittenStruct:boolean (s:RsStruct withCases:boolean) {
+    def key:string s.name
+    if withCases {
+      key = s.name + "+"
+    }
+    if (has sharedMemo key) {
+      return (unwrap (get sharedMemo key))
+    }
+    ; (in progress: a struct that contains itself is not shared)
+    set sharedMemo key false
+    def r:boolean true
+    if (s.rgr || ((array_length s.generics) > 0) || ((array_length s.fields) == 0) || (false == (this.shareTarget()))) {
+      r = false
+    }
+    if r {
+      if ((false == (s.derivesTrait("Clone"))) && (false == (s.derivesTrait("Copy")))) {
+        r = false
+      }
+    }
+    if r {
+      this.ensureWritesScanned()
+      for s.fields f:RsField i {
+        if (r && ((has writtenFields f.name) || (false == (this.neverWrittenType(f.ty withCases))))) {
+          r = false
+        }
+      }
+    }
+    set sharedMemo key r
+    return r
+  }
 
   fn emitEnumShape:string (e:RsEnum) {
     if ((array_length e.generics) > 0) {
@@ -3851,12 +4032,22 @@ class RustLower {
         }
         push lines (((("    return (new " + cname) + "(") + (join args " ")) + "))")
       } {
-        push lines ((("    def c:" + cname) + " (new ") + (cname + ")"))
+        def body:[string]
+        push body ((("    def c:" + cname) + " (new ") + (cname + ")"))
         for s.fields f5:RsField k3 {
           def fnm:string (this.fieldName(f5.name))
-          push lines (((("    c." + fnm) + " = ") + (this.cloneCode(("this." + fnm) (this.subst(f5.ty genericEnv))))))
+          push body (((("    c." + fnm) + " = ") + (this.cloneCode(("this." + fnm) (this.subst(f5.ty genericEnv))))))
         }
-        push lines "    return c"
+        push body "    return c"
+        if ((cname == (this.className(s.name))) && (this.neverWrittenStruct(s false))) {
+          ; decided in emitAll, once writtenCases is complete
+          set sharedCloneBody s.name (join body "\n")
+          push lines (("@@rs_sclone:" + s.name) + "@@")
+        } {
+          for body bl:string bi {
+            push lines bl
+          }
+        }
       }
       push lines "  }"
     }
@@ -4440,6 +4631,8 @@ class RustLower {
     scope = (new RsScope())
     def noMutref:[string:boolean]
     mutrefLocals = noMutref
+    def noBorrowed:[string:boolean]
+    mutBorrowed = noBorrowed
     def fresh:[string:boolean]
     used = fresh
     tmpN = 0
@@ -4480,6 +4673,9 @@ class RustLower {
       return ""
     }
     this.beginFn()
+    if ((target == "csharp") && (!null? f.node)) {
+      this.scanMutBorrowed((unwrap f.node))
+    }
     selfType = owner
     def fret:RsType (this.subst(f.ret genericEnv))
     def isFmt:boolean ((f.name == "fmt") && ((f.fromTrait == "Display") || (f.fromTrait == "Debug")))
@@ -4825,7 +5021,21 @@ class RustLower {
             }
           }
         }
-        out.line(((("def " + (this.declText(bn t))) + " ") + c.code))
+        if ((target == "csharp") && (t.kind == "string") && (false == t.shared) && (false == t.isRef) && (false == t.isMutRef) && (false == (this.isRcString(t))) && (pat.hasMod("mut")) && (false == (pat.hasMod("ref"))) && (has mutBorrowed pat.name)) {
+          ; C#: a `let mut s = String…` that `&mut s` hands to functions is
+          ; kept in its RsBox_string from the start, so each call passes the
+          ; box (and its StringBuilder) instead of boxing a copy of the text
+          ; and reading it back: a push per call made building a string by
+          ; push_cp(&mut s, c) quadratic
+          def sbn:string (l2.rname + "_box")
+          set used sbn true
+          def sbc:string (this.boxClass(t))
+          out.line((((("def " + sbn) + ":") + sbc) + ((" (new " + sbc) + ")")))
+          out.line((((sbn + ".v = ") + c.code)))
+          l2.rname = (sbn + ".v")
+        } {
+          out.line(((("def " + (this.declText(bn t))) + " ") + c.code))
+        }
       }
       ; `let list = map.entry(k).or_insert_with(Vec::new)`: the Vec is a
       ; copy on Go and C++, so its changes are stored back in the slot
@@ -5423,41 +5633,56 @@ class RustLower {
   }
 
   ; After an inner loop that a labelled break / continue left: pass the exit
-  ; on to the loop that owns the label.
+  ; on to the loop that owns the label. A loop may be left by several exits
+  ; (a `break 'outer` in one arm, a `continue 'outer` in another): its
+  ; loopFlags entry lists their flags, comma separated.
   fn afterLoop:void () {
     def n:int (array_length loopFlags)
-    def flag:string (itemAt loopFlags (n - 1))
-    if (flag == "") {
+    def flags:string (itemAt loopFlags (n - 1))
+    if (flags == "") {
       return
     }
-    def kind:string (itemAt loopFlagKind (n - 1))
-    ; the flag names its target loop; this loop has already exited
-    def target:string (this.flagTarget(flag))
-    def depth:int (this.loopIndexOf(target))
-    if (depth == (n - 2)) {
-      ; the enclosing loop is the target
-      if (kind == "break") {
+    def kinds:[string] (strsplit (itemAt loopFlagKind (n - 1)) ",")
+    def fl:[string] (strsplit flags ",")
+    for fl flag:string fi {
+      def kind:string (itemAt kinds fi)
+      ; the flag names its target loop; this loop has already exited
+      def target:string (this.flagTarget(flag))
+      def depth:int (this.loopIndexOf(target))
+      if (depth == (n - 2)) {
+        ; the enclosing loop is the target
         out.line((("if " + flag) + " {"))
         out.line((("  " + flag) + " = false"))
-        out.line("  break")
+        out.line(("  " + kind))
         out.line("}")
       } {
+        ; further out: keep leaving
         out.line((("if " + flag) + " {"))
-        out.line((("  " + flag) + " = false"))
-        out.line("  continue")
+        out.line("  break")
         out.line("}")
-      }
-    } {
-      ; further out: keep leaving
-      out.line((("if " + flag) + " {"))
-      out.line("  break")
-      out.line("}")
-      def up:int (n - 2)
-      if (up >= 0) {
-        set_at loopFlags up flag
-        set_at loopFlagKind up kind
+        def up:int (n - 2)
+        if (up >= 0) {
+          this.addLoopFlag(up flag kind)
+        }
       }
     }
+  }
+
+  fn addLoopFlag:void (level:int flag:string kind:string) {
+    def cur:string (itemAt loopFlags level)
+    if (cur == "") {
+      set_at loopFlags level flag
+      set_at loopFlagKind level kind
+      return
+    }
+    def have:[string] (strsplit cur ",")
+    for have h:string hi {
+      if (h == flag) {
+        return
+      }
+    }
+    set_at loopFlags level ((cur + ",") + flag)
+    set_at loopFlagKind level (((itemAt loopFlagKind level) + ",") + kind)
   }
 
   def flagTargets:[string:string]
@@ -5495,6 +5720,13 @@ class RustLower {
         return
       }
     }
+    while ((target >= 0) && (this.isSwitchLevel((itemAt loopLabels target)))) {
+      target = target - 1
+    }
+    if (target < 0) {
+      this.err(e "`break` outside a loop")
+      return
+    }
     if ((array_length e.kids) > 0) {
       def var:string (itemAt loopVals target)
       if (var == "") {
@@ -5527,7 +5759,23 @@ class RustLower {
         return
       }
     }
-    if (target == (n - 1)) {
+    while ((target >= 0) && (this.isSwitchLevel((itemAt loopLabels target)))) {
+      target = target - 1
+    }
+    if (target < 0) {
+      this.err(e "`continue` outside a loop")
+      return
+    }
+    ; a `continue` passes through the switches between it and its loop
+    def direct:boolean true
+    def lj:int (target + 1)
+    while (lj < n) {
+      if (false == (this.isSwitchLevel((itemAt loopLabels lj)))) {
+        direct = false
+      }
+      lj = lj + 1
+    }
+    if direct {
       out.line("continue")
       return
     }
@@ -5538,16 +5786,30 @@ class RustLower {
   ; afterLoop pass it outward.
   fn labelledExit:void (target:int kind:string) {
     def n:int (array_length loopLabels)
-    def flag:string (this.tmp(kind))
-    set flagTargets flag (itemAt loopLabels target)
-    ; declared before the outermost loop involved: hoisted by name, the
-    ; Ranger writers put a `def` where it is written, so declare it here
-    ; and rely on unique names
-    push pendingFlags flag
+    def tlabel:string (itemAt loopLabels target)
+    ; one flag per target and kind for the loop being left
+    def flag:string ""
+    def cur:string (itemAt loopFlags (n - 1))
+    if (cur != "") {
+      def have:[string] (strsplit cur ",")
+      def hk:[string] (strsplit (itemAt loopFlagKind (n - 1)) ",")
+      for have h:string hi {
+        if (((itemAt hk hi) == kind) && ((this.flagTarget(h)) == tlabel) && ((this.loopIndexOf(tlabel)) == target)) {
+          flag = h
+        }
+      }
+    }
+    if (flag == "") {
+      flag = (this.tmp(kind))
+      set flagTargets flag tlabel
+      ; declared before the outermost loop involved: hoisted by name, the
+      ; Ranger writers put a `def` where it is written, so declare it here
+      ; and rely on unique names
+      push pendingFlags flag
+    }
     out.line((flag + " = true"))
     out.line("break")
-    set_at loopFlags (n - 1) flag
-    set_at loopFlagKind (n - 1) kind
+    this.addLoopFlag((n - 1) flag kind)
   }
 
   def pendingFlags:[string]
@@ -6177,6 +6439,9 @@ class RustLower {
       ; no arm matched: rustc proved this cannot happen
       return
     }
+    if ((i == 0) && (this.lowerArmsSwitch(arms subj t mode var at))) {
+      return
+    }
     def arm:RustNode (itemAt arms i)
     def pat:RustNode (arm.kid(0))
     def guard:RustNode (arm.kid(1))
@@ -6221,6 +6486,149 @@ class RustLower {
       out.dedent()
     }
     out.line("}")
+  }
+
+  ; The integer a pattern compares with, as text ("145", "-1"); "" when the
+  ; pattern is anything else.
+  fn switchValue:string (pat:RustNode t:RsType) {
+    def k:string pat.kind
+    if ((k != "pat_lit") && (k != "pat_ident") && (k != "pat_path")) {
+      return ""
+    }
+    def c:string (this.patCond(pat "@@S" t))
+    if ((startsWith c "(@@S == ") == false) {
+      return ""
+    }
+    if ((endsWith c ")") == false) {
+      return ""
+    }
+    def v:string (substring c 8 ((strlen c) - 1))
+    if ((startsWith v "(") && (endsWith v ")")) {
+      v = (substring v 1 ((strlen v) - 1))
+    }
+    def n:int (strlen v)
+    if (n == 0) {
+      return ""
+    }
+    def j:int 0
+    if ((substring v 0 1) == "-") {
+      j = 1
+    }
+    if (j >= n) {
+      return ""
+    }
+    while (j < n) {
+      def ch:string (substring v j (j + 1))
+      if ((indexOf "0123456789" ch) < 0) {
+        return ""
+      }
+      j = j + 1
+    }
+    return v
+  }
+
+  ; C#: a match on an integer with many literal arms (a bytecode loop's
+  ; `match op.code { OP_A => …, OP_B => … }`) is a `switch`, which the JIT
+  ; makes a jump table; the if / else chain tested the arms one by one, so
+  ; the last opcode paid for every test before it. An arm with a guard, a
+  ; range, a binding or an `|` pattern, and every arm after the first such
+  ; one, keeps the chain inside `default` in its order. The switch is a
+  ; level of the loop stack (a label of its own), so a `break` in an arm
+  ; leaves the loop through a flag rather than leaving only the switch.
+  def switchN:int 0
+
+  fn isSwitchLevel:boolean (label:string) {
+    return (startsWith label "#sw")
+  }
+
+  fn lowerArmsSwitch:boolean (arms:[RustNode] subj:string t:RsType mode:string var:string at:RustNode) {
+    if ((target != "csharp") || (t.kind != "int") || t.isRef || t.isMutRef) {
+      return false
+    }
+    if ((array_length arms) < 6) {
+      return false
+    }
+    def caseVals:[string]
+    def caseArms:[RustNode]
+    def rest:[RustNode]
+    def seen:[string:boolean]
+    def blocked:boolean false
+    def nArms:int (array_length arms)
+    for arms arm:RustNode ai {
+      def pat:RustNode (arm.kid(0))
+      def guard:RustNode (arm.kid(1))
+      if blocked {
+        push rest arm
+        continue
+      }
+      if (false == (guard.isNone())) {
+        blocked = true
+        push rest arm
+        continue
+      }
+      def v:string (this.switchValue(pat t))
+      if (v != "") {
+        if (has seen v) {
+          push rest arm
+        } {
+          set seen v true
+          push caseVals v
+          push caseArms arm
+        }
+        continue
+      }
+      if (pat.kind == "pat_or") {
+        def allLit:boolean true
+        for pat.kids alt:RustNode aj {
+          def av:string (this.switchValue(alt t))
+          if (av == "") {
+            allLit = false
+          } {
+            set seen av true
+          }
+        }
+        if (false == allLit) {
+          blocked = true
+        }
+        push rest arm
+        continue
+      }
+      ; a catch-all, a range, a binding: tried in order after the cases
+      blocked = true
+      push rest arm
+    }
+    if ((array_length caseArms) < 4) {
+      return false
+    }
+    switchN = switchN + 1
+    this.pushLoop(("#sw" + (to_string switchN)) "")
+    out.line((("switch " + subj) + " {"))
+    out.indent()
+    for caseArms carm:RustNode ci {
+      out.line((("case " + (itemAt caseVals ci)) + " {"))
+      out.indent()
+      this.pushScope()
+      def body:RustNode (carm.kid(2))
+      this.bindPatternRef((carm.kid(0)) subj t matchMut)
+      this.movedRestore(armBefore)
+      this.lowerValueTo(body mode var)
+      this.armEnd(body)
+      this.popScope()
+      out.dedent()
+      out.line("}")
+    }
+    if ((array_length rest) > 0) {
+      out.line("default {")
+      out.indent()
+      this.lowerArms(rest 0 subj t mode var at)
+      out.dedent()
+      out.line("}")
+    }
+    out.dedent()
+    out.line("}")
+    this.afterLoop()
+    this.popLoop()
+    return true
   }
 
   ; ------------------------------------------------------------- patterns
