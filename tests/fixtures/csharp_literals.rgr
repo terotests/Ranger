@@ -1,0 +1,13 @@
+; C# string literals and 64-bit integer literals (tests/csharp-literals.test.ts):
+; U+2028, U+2029 and U+0085 end a C# string literal when written raw, and a
+; literal past 32 bits is a C# long that does not convert to int by itself.
+class CsLiterals {
+    sfn m@(main):void () {
+        def s:string "a b cd"
+        def mask:int (bit_and 5 4294967295)
+        def h:int 2166136261
+        print ("" + (strlen s))
+        print ("" + mask)
+        print ("" + h)
+    }
+}

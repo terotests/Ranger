@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **C#: U+2028, U+2029 and U+0085 in a string literal are written as `\u`
+  escapes.** The C# lexer reads them as new-line characters, so a raw one
+  ended the literal ("Newline in constant").
+- **C#: an integer literal past 32 bits in an `int` expression compiles.**
+  `int h = 2166136261` and `x & 4294967295` were C# `long` values (CS0266);
+  they are narrowed with `unchecked((int)(...))`, keeping the low 32 bits as
+  the C++ target does. Comparisons stay 64-bit.
+- **C# (Rust front-end): a lone surrogate stays itself.** A Rust `char` made
+  from a code unit 0xd800..0xdfff went through `char.ConvertFromUtf32`, which
+  rejects it; `RgRsChar` keeps the unit, and reads a char's code without a
+  list of the whole string's code points.
+
+### Performance
+
+- **C# (Rust front-end): no quadratic string work.** `s.len()`,
+  `s.as_bytes()[i]` and `for b in s.bytes()` encoded the whole string to
+  UTF-8 per call; the last few strings' bytes are kept (`RgU8`, as `r_u8` on
+  JavaScript). A `&mut String` parameter's box (`RsBox_string`) appends to a
+  StringBuilder and keeps its UTF-8 length, and a boxed `&mut` parameter is
+  handed on to the next call as it is instead of being copied into a new box
+  and back (every target). CErXes on .NET: JSON.stringify of 10000 objects
+  120 s -> 0.7 s, its regex workload 100 s -> 45 s.
+
 ## [4.1.0] - 2026-11-23
 
 Everything below up to 3.5.1 has collected since that release; 4.0.0, 4.0.1

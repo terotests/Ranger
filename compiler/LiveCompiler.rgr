@@ -570,6 +570,15 @@ fn EncodeString:string (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) 
         if (!null? node.evalCtx) {
           evalCtx = (unwrap node.evalCtx)
         }
+        ; a target may wrap the operator's value (C# narrows an int
+        ; expression that a 64-bit literal widened to long)
+        def opWrap:string ""
+        if ((ctx.expressionLevel()) > 0) {
+          opWrap = (langWriter.operatorValuePrefix(node ctx))
+        }
+        if ((strlen opWrap) > 0) {
+          wr.out(opWrap false)
+        }
         if (!null? tplImpl) {
           def opName:CodeNode (op.getSecond())
           if (opName.hasFlag("returns")) {
@@ -578,6 +587,9 @@ fn EncodeString:string (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) 
           this.walkCommandList( (unwrap tplImpl) node evalCtx wr)
         } {
           this.findOpCode(op node evalCtx wr)
+        }
+        if ((strlen opWrap) > 0) {
+          wr.out((langWriter.operatorValueSuffix(node ctx)) false)
         }
         this.finishWalkNode(wr)
         return
