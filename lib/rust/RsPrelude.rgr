@@ -324,6 +324,27 @@ static inline int r_char_code(const std::string & s) {
 }
 ")
       )
+      csharp ( "RgRsChar.Code(" (e 1) ")"
+(polyfill "after_imports" "
+// Rust chars as one-character C# strings. A lone surrogate is a char of its
+// own in a C# string, so it stays itself: char.ConvertFromUtf32 throws on
+// one, and a list of the code points per char read was slow.
+static class RgRsChar {
+  public static string From(int cp) {
+    if (cp >= 0 && cp < 0x10000) { return ((char)cp).ToString(); }
+    return char.ConvertFromUtf32(cp);
+  }
+  public static int Code(string s) {
+    if (s.Length == 0) { return 0; }
+    char c = s[0];
+    if (char.IsHighSurrogate(c) && s.Length > 1 && char.IsLowSurrogate(s[1])) {
+      return char.ConvertToUtf32(c, s[1]);
+    }
+    return (int)c;
+  }
+}
+")
+      )
       * @macro(true) ( "(itemAt (to_chars " "(" (e 1) ")" ") 0)" )
     }
   }
@@ -334,7 +355,27 @@ static inline int r_char_code(const std::string & s) {
       go ( "string(rune(" (e 1) "))" )
       java7 ( "(new String(Character.toChars(" (e 1) ")))" )
       kotlin ( "String(Character.toChars((" (e 1) ").toInt()))" )
-      csharp ( "char.ConvertFromUtf32(" (e 1) ")" )
+      csharp ( "RgRsChar.From(" (e 1) ")"
+(polyfill "after_imports" "
+// Rust chars as one-character C# strings. A lone surrogate is a char of its
+// own in a C# string, so it stays itself: char.ConvertFromUtf32 throws on
+// one, and a list of the code points per char read was slow.
+static class RgRsChar {
+  public static string From(int cp) {
+    if (cp >= 0 && cp < 0x10000) { return ((char)cp).ToString(); }
+    return char.ConvertFromUtf32(cp);
+  }
+  public static int Code(string s) {
+    if (s.Length == 0) { return 0; }
+    char c = s[0];
+    if (char.IsHighSurrogate(c) && s.Length > 1 && char.IsLowSurrogate(s[1])) {
+      return char.ConvertToUtf32(c, s[1]);
+    }
+    return (int)c;
+  }
+}
+")
+      )
       dart ( "String.fromCharCode(" (e 1) ")" )
       scala ( "new String(Character.toChars(" (e 1) "))" )
       php ( "mb_chr(" (e 1) ", 'UTF-8')" )
@@ -1109,6 +1150,54 @@ function rs_bytes_grow(b, k, v, more) {
       * @macro(true) ( "(RsStr.findBytes(" "(" (e 1) ")" " " "(" (e 2) ")" "))" )
     }
   }
+  ; `for b in s.bytes()`: the bytes, only read. C#: the cached encoding of
+  ; RgU8 (a fresh copy per loop elsewhere, as to_charbuffer makes).
+  rs_str_bytes _:charbuffer (s:string) {
+    templates {
+      ranger ( "(rs_str_bytes " (e 1) ")" )
+      csharp ( "RgU8.Bytes(" (e 1) ")"
+(polyfill "after_imports" "
+// `s.len()`, `s.as_bytes()[i]` and `s.bytes()` of a Rust string: its UTF-8
+// bytes. A C# string is UTF-16, so each of these was an encoding of the
+// whole text (Encoding.UTF8.GetBytes), and a loop over a long string's bytes,
+// or a length check per character read, was quadratic. The bytes of the
+// last few strings asked about are kept: strings are immutable, so they
+// cannot go stale, and they are only read. An ASCII string (a char below
+// 0x80 each) is read in place. Lone surrogates count as U+FFFD (3 bytes),
+// as Encoding.UTF8 writes them.
+static class RgU8 {
+  [System.ThreadStatic] static string[] keys;
+  [System.ThreadStatic] static byte[][] vals;
+  [System.ThreadStatic] static int next;
+  public static byte[] Bytes(string s) {
+    if (keys == null) { keys = new string[4]; vals = new byte[4][]; }
+    for (int j = 0; j < 4; j++) {
+      if (object.ReferenceEquals(keys[j], s)) { return vals[j]; }
+    }
+    byte[] b = System.Text.Encoding.UTF8.GetBytes(s);
+    keys[next] = s; vals[next] = b; next = (next + 1) & 3;
+    return b;
+  }
+  public static int Len(string s) {
+    if (s.Length < 64) { return System.Text.Encoding.UTF8.GetByteCount(s); }
+    if (System.Text.Ascii.IsValid(s)) { return s.Length; }
+    return Bytes(s).Length;
+  }
+  public static int At(string s, int i) {
+    if (i < s.Length && s.Length < 64) {
+      // the chars before i ASCII: byte i is char i
+      bool ascii = true;
+      for (int k = 0; k <= i; k++) { if (s[k] >= 0x80) { ascii = false; break; } }
+      if (ascii) { return s[i]; }
+    }
+    return Bytes(s)[i];
+  }
+}
+")
+      )
+      * @macro(true) ( "(to_charbuffer " "(" (e 1) ")" ")" )
+    }
+  }
   rs_byte_slice _:string (s:string a:int b:int) {
     templates {
       * @macro(true) ( "(substring (to_charbuffer " "(" (e 1) ")" ") " "(" (e 2) ")" " " "(" (e 3) ")" ")" )
@@ -1124,6 +1213,46 @@ function rs_bytes_grow(b, k, v, more) {
       ; whole text for every `i < s.as_bytes().len()` of a loop)
       go @macro(true) ( "(strlen " "(" (e 1) ")" ")" )
       rust @macro(true) ( "(strlen " "(" (e 1) ")" ")" )
+      csharp ( "RgU8.Len(" (e 1) ")"
+(polyfill "after_imports" "
+// `s.len()`, `s.as_bytes()[i]` and `s.bytes()` of a Rust string: its UTF-8
+// bytes. A C# string is UTF-16, so each of these was an encoding of the
+// whole text (Encoding.UTF8.GetBytes), and a loop over a long string's bytes,
+// or a length check per character read, was quadratic. The bytes of the
+// last few strings asked about are kept: strings are immutable, so they
+// cannot go stale, and they are only read. An ASCII string (a char below
+// 0x80 each) is read in place. Lone surrogates count as U+FFFD (3 bytes),
+// as Encoding.UTF8 writes them.
+static class RgU8 {
+  [System.ThreadStatic] static string[] keys;
+  [System.ThreadStatic] static byte[][] vals;
+  [System.ThreadStatic] static int next;
+  public static byte[] Bytes(string s) {
+    if (keys == null) { keys = new string[4]; vals = new byte[4][]; }
+    for (int j = 0; j < 4; j++) {
+      if (object.ReferenceEquals(keys[j], s)) { return vals[j]; }
+    }
+    byte[] b = System.Text.Encoding.UTF8.GetBytes(s);
+    keys[next] = s; vals[next] = b; next = (next + 1) & 3;
+    return b;
+  }
+  public static int Len(string s) {
+    if (s.Length < 64) { return System.Text.Encoding.UTF8.GetByteCount(s); }
+    if (System.Text.Ascii.IsValid(s)) { return s.Length; }
+    return Bytes(s).Length;
+  }
+  public static int At(string s, int i) {
+    if (i < s.Length && s.Length < 64) {
+      // the chars before i ASCII: byte i is char i
+      bool ascii = true;
+      for (int k = 0; k <= i; k++) { if (s[k] >= 0x80) { ascii = false; break; } }
+      if (ascii) { return s[i]; }
+    }
+    return Bytes(s)[i];
+  }
+}
+")
+      )
       es6 ( "r_u8.len(" (e 1) ")"
 (create_polyfill "
 // `s.len()` / `s.as_bytes().len()` and `s.as_bytes()[i]` of a Rust string:
@@ -1194,6 +1323,46 @@ const r_u8 = { e: null, k: [null, null, null, null], v: [null, null, null, null]
       go @macro(true) ( "(charAt " "(" (e 1) ")" " " "(" (e 2) ")" ")" )
       rust @macro(true) ( "(charAt " "(" (e 1) ")" " " "(" (e 2) ")" ")" )
       cpp @macro(true) ( "(charAt " "(" (e 1) ")" " " "(" (e 2) ")" ")" )
+      csharp ( "RgU8.At(" (e 1) ", " (e 2) ")"
+(polyfill "after_imports" "
+// `s.len()`, `s.as_bytes()[i]` and `s.bytes()` of a Rust string: its UTF-8
+// bytes. A C# string is UTF-16, so each of these was an encoding of the
+// whole text (Encoding.UTF8.GetBytes), and a loop over a long string's bytes,
+// or a length check per character read, was quadratic. The bytes of the
+// last few strings asked about are kept: strings are immutable, so they
+// cannot go stale, and they are only read. An ASCII string (a char below
+// 0x80 each) is read in place. Lone surrogates count as U+FFFD (3 bytes),
+// as Encoding.UTF8 writes them.
+static class RgU8 {
+  [System.ThreadStatic] static string[] keys;
+  [System.ThreadStatic] static byte[][] vals;
+  [System.ThreadStatic] static int next;
+  public static byte[] Bytes(string s) {
+    if (keys == null) { keys = new string[4]; vals = new byte[4][]; }
+    for (int j = 0; j < 4; j++) {
+      if (object.ReferenceEquals(keys[j], s)) { return vals[j]; }
+    }
+    byte[] b = System.Text.Encoding.UTF8.GetBytes(s);
+    keys[next] = s; vals[next] = b; next = (next + 1) & 3;
+    return b;
+  }
+  public static int Len(string s) {
+    if (s.Length < 64) { return System.Text.Encoding.UTF8.GetByteCount(s); }
+    if (System.Text.Ascii.IsValid(s)) { return s.Length; }
+    return Bytes(s).Length;
+  }
+  public static int At(string s, int i) {
+    if (i < s.Length && s.Length < 64) {
+      // the chars before i ASCII: byte i is char i
+      bool ascii = true;
+      for (int k = 0; k <= i; k++) { if (s[k] >= 0x80) { ascii = false; break; } }
+      if (ascii) { return s[i]; }
+    }
+    return Bytes(s)[i];
+  }
+}
+")
+      )
       es6 ( "r_u8.at(" (e 1) ", " (e 2) ")"
 (create_polyfill "
 // `s.len()` / `s.as_bytes().len()` and `s.as_bytes()[i]` of a Rust string:
@@ -1298,6 +1467,23 @@ func rs_str_append(s string, x string) string {
 ")
       )
       * @macro(true) ( "(" "(" (e 1) ")" " + " "(" (e 2) ")" ")" )
+    }
+  }
+  ; C#: `out.push_str(x)` on a `&mut String` parameter, appended to its
+  ; box's StringBuilder (RsBox_string, written by the C# writer). Lowered
+  ; only for C#.
+  rs_box_byte_len _:int (box:T) {
+    templates {
+      ranger ( "(rs_box_byte_len " (e 1) ")" )
+      csharp ( (e 1) ".ByteLen()" )
+      * @macro(true) ( "(rs_byte_len " "(" (e 1) ".v)" ")" )
+    }
+  }
+  rs_box_push cmdRsBoxPush:void (box@(mutates):T x:string) {
+    templates {
+      ranger ( nl "rs_box_push " (e 1) " " (e 2) nl )
+      csharp ( (e 1) ".Push(" (e 2) ");" )
+      * ( (e 1) ".v = " (e 1) ".v + " (e 2) ";" )
     }
   }
   ; Unicode case mapping. The C++ target's to_uppercase maps ASCII only; the

@@ -5769,7 +5769,7 @@ class RustLower {
     }
     if (mode == "bytes") {
       seq = (this.tmp("bs"))
-      out.line((((("def " + seq) + ":charbuffer (to_charbuffer ") + sv.code) + ")"))
+      out.line((((("def " + seq) + ":charbuffer (rs_str_bytes ") + sv.code) + ")"))
       elemT = (RsType.mk("int"))
       elemCode = (((("(charAt " + seq) + " ") + idx) + ")")
     }
@@ -8318,7 +8318,7 @@ class RustLower {
     }
     if ((name == "len") && (recvN.kind == "method") && ((recvN.name == "as_bytes") || (recvN.name == "bytes"))) {
       def s2:RsExpr (this.lowerExpr((recvN.kid(0)) (RsType.mk("string"))))
-      return (RsExpr.of((("(rs_byte_len " + s2.code) + ")") (RsType.mk("int"))))
+      return (RsExpr.of((this.byteLenCode(s2.code)) (RsType.mk("int"))))
     }
     if ((name == "collect") || (name == "to_vec") || (name == "cloned") || (name == "copied")) {
       if ((recvN.kind == "method") && ((recvN.name == "split") || (recvN.name == "splitn") || (recvN.name == "lines") || (recvN.name == "split_whitespace"))) {
@@ -8982,7 +8982,7 @@ class RustLower {
     }
     if (name == "len") {
       ; bytes, as Rust counts them (string ranges are byte offsets too)
-      return (RsExpr.of((("(rs_byte_len " + c) + ")") it))
+      return (RsExpr.of((this.byteLenCode(c)) it))
     }
     if (name == "is_empty") {
       return (RsExpr.of((("((strlen " + c) + ") == 0)") bt))
@@ -9046,7 +9046,7 @@ class RustLower {
       ; `s = s + x` copied all of s for each append: quadratic for a string
       ; built a character at a time (assignTo writes str_append for a local
       ; or a field; any other place keeps the copy)
-      if (target == "cpp") {
+      if ((target == "cpp") || (target == "csharp")) {
         strPush = x.code
       }
       this.assignTo((at.kid(0)) (RsExpr.of((((("(rs_str_append " + c) + " ") + x.code) + ")") st)))
@@ -9982,8 +9982,16 @@ class RustLower {
           if (lv.backBad) {
             this.unsupported(lhs (("assigning to `" + lv.name) + "`, a `ref mut` binding of a whole `&mut` match subject"))
           }
-          if ((strPush != "") && (lv.iterVec == "")) {
-            out.line(((("str_append " + lv.rname) + " ") + strPush))
+          ; C#: only a `&mut String` parameter's box grows in place (its
+          ; StringBuilder, RangerCSharpClassWriter.writeCsStringBox); any
+          ; other string is `s = s + x` as before
+          def csBoxPush:boolean ((target == "csharp") && (endsWith lv.rname "_box.v"))
+          if ((strPush != "") && (lv.iterVec == "") && ((target != "csharp") || csBoxPush)) {
+            if csBoxPush {
+              out.line(((("rs_box_push " + (substring lv.rname 0 ((strlen lv.rname) - 2))) + " ") + strPush))
+            } {
+              out.line(((("str_append " + lv.rname) + " ") + strPush))
+            }
           } {
             out.line(((lv.rname + " = ") + v.code))
           }
@@ -10019,7 +10027,7 @@ class RustLower {
           }
         }
       }
-      if (strPush != "") {
+      if ((strPush != "") && (target != "csharp")) {
         out.line(((((("str_append " + recv) + ".") + fname) + " ") + strPush))
       } {
         out.line(((((recv + ".") + fname) + " = ") + v.code))
@@ -10762,7 +10770,7 @@ class RustLower {
     } {
       if (mode == "bytes") {
         seq = (this.tmp("bs"))
-        out.line((((("def " + seq) + ":charbuffer (to_charbuffer ") + bv.code) + ")"))
+        out.line((((("def " + seq) + ":charbuffer (rs_str_bytes ") + bv.code) + ")"))
         elemT = (RsType.mk("int"))
         elemCode = (((("(charAt " + seq) + " ") + cur2) + ")")
       } {
@@ -12817,6 +12825,48 @@ class RustLower {
     return op
   }
 
+  ; `(rs_byte_len s)`; on C#, of a `&mut String` parameter's box, the length
+  ; the box keeps (RsBox_string.ByteLen): reading the box's string would make
+  ; it from its StringBuilder, a copy of all of it per length check.
+  fn byteLenCode:string (code:string) {
+    if ((target == "csharp") && (endsWith code "_box.v")) {
+      if (((indexOf code " ") < 0) && ((indexOf code "(") < 0)) {
+        return (("(rs_box_byte_len " + (substring code 0 ((strlen code) - 2))) + ")")
+      }
+    }
+    return (("(rs_byte_len " + code) + ")")
+  }
+
+  ; The box of a boxed `&mut` parameter named by `place` (a bare local
+  ; whose value is `<name>_box.v`), when it is a `bc`; "" otherwise.
+  fn boxOfPlace:string (place:RustNode code:string bc:string) {
+    if (place.kind != "path_expr") {
+      return ""
+    }
+    if ((array_length place.kids) == 0) {
+      return ""
+    }
+    def pp:RustNode (place.kid(0))
+    if ((array_length pp.kids) != 1) {
+      return ""
+    }
+    def bl@(optional):RsLocal (scope.lookup((this.lastSeg(pp))))
+    if (null? bl) {
+      return ""
+    }
+    def b:RsLocal (unwrap bl)
+    if ((endsWith b.rname "_box.v") == false) {
+      return ""
+    }
+    if (code != b.rname) {
+      return ""
+    }
+    if ((this.boxClass(b.ty)) != bc) {
+      return ""
+    }
+    return (substring b.rname 0 ((strlen b.rname) - 2))
+  }
+
   ; A call with boxed `&mut` arguments: box each place, call as a statement,
   ; write the boxes back, then answer the result.
   fn boxedCall:RsExpr (head:string f:RsFn args:[RustNode] owner:RsType extra:string at:RustNode) {
@@ -12838,8 +12888,18 @@ class RustLower {
           place = (place.kid(0))
         }
         def cur:RsExpr (this.lowerExpr(place pty))
-        def bn:string (this.tmp("box"))
         def bc:string (this.boxClass(pty))
+        ; a `&mut` parameter handed on (`f(out)` where out is itself boxed):
+        ; its box goes as it is. Boxing it again copied the value into a new
+        ; box and back for every call (a string or a vector per call, on the
+        ; targets that copy), and on C# it lost the box's StringBuilder.
+        def same:string (this.boxOfPlace(place cur.code bc))
+        if (same != "") {
+          push codes same
+          i = i + 1
+          continue
+        }
+        def bn:string (this.tmp("box"))
         out.line((((("def " + bn) + ":") + bc) + ((" (new " + bc) + ")")))
         def mv:string (this.boxMoveOp(pty))
         if (mv != "") {

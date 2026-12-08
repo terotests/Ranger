@@ -26533,6 +26533,12 @@ class RangerGenericClassWriter  {
   opWritesOwnParens (opName, node, ctx) {
     return false;
   };
+  operatorValuePrefix (node, ctx) {
+    return "";
+  };
+  operatorValueSuffix (node, ctx) {
+    return "";
+  };
   addSystemImport (cl, ctx, wr) {
     if ( cl.is_system ) {
       const langName = operatorsOf_15.getTargetLang_16(ctx);
@@ -26583,13 +26589,80 @@ class RangerGenericClassWriter  {
           if ( cc < 32 || cc == 127 ) {
             encoded_str_2 = encoded_str_2 + this.controlEscape(cc, ctx);
           } else {
-            encoded_str_2 = encoded_str_2 + node.string_value.substring(ii, ii + 1 );
+            const nl = this.literalNewlineCode(node.string_value, ii, cc, ctx);
+            if ( nl > 0 ) {
+              if ( nl != cc ) {
+                ii = ii + (this.utf8Width(nl) - 1);
+              }
+              encoded_str_2 = encoded_str_2 + this.unicodeEscape(nl, ctx);
+            } else {
+              encoded_str_2 = encoded_str_2 + node.string_value.substring(ii, ii + 1 );
+            }
           }
           break;
       };
       ii = ii + 1;
     };
     return encoded_str_2;
+  };
+  literalNewlineCode (s, ii, cc, ctx) {
+    if ( operatorsOf_15.getTargetLang_16(ctx) != "csharp" ) {
+      return 0;
+    }
+    const eUnit = "é".charCodeAt(0 );
+    let eUnits = 2;
+    if ( eUnit == 233 ) {
+      eUnits = 1;
+    }
+    if ( (cc == 133 || cc == 8232) || cc == 8233 ) {
+      if ( eUnits == 1 ) {
+        return cc;
+      }
+    }
+    if ( eUnits == 1 ) {
+      return 0;
+    }
+    const n = s.length;
+    if ( cc == 194 && ii + 1 < n ) {
+      if ( s.charCodeAt(ii + 1 ) == 133 ) {
+        return 133;
+      }
+    }
+    if ( cc == 226 && ii + 2 < n ) {
+      if ( s.charCodeAt(ii + 1 ) == 128 ) {
+        const c3 = s.charCodeAt(ii + 2 );
+        if ( c3 == 168 ) {
+          return 8232;
+        }
+        if ( c3 == 169 ) {
+          return 8233;
+        }
+      }
+    }
+    return 0;
+  };
+  utf8Width (cp) {
+    if ( cp < 128 ) {
+      return 1;
+    }
+    if ( cp < 2048 ) {
+      return 2;
+    }
+    if ( cp < 65536 ) {
+      return 3;
+    }
+    return 4;
+  };
+  unicodeEscape (cp, ctx) {
+    const hex = "0123456789abcdef";
+    let out = String.fromCharCode(92) + "u";
+    let shift = 4096;
+    while (shift > 0) {
+      const d = ((cp / shift) | 0) % 16;
+      out = out + hex.substring(d, d + 1 );
+      shift = ((shift / 16) | 0);
+    };
+    return out;
   };
   controlEscape (cc, ctx) {
     const hex = "0123456789abcdef";
@@ -51516,7 +51589,18 @@ class RangerCSharpClassWriter  extends RangerGenericClassWriter {
         wr.out(" = ", false);
         ctx.setInExpr();
         const value = node.getThird();
+        let narrowLit = false;
+        const pnn = p.nameNode;
+        if ( pnn.type_name == "int" ) {
+          narrowLit = this.csIsWideLiteral(value);
+        }
+        if ( narrowLit ) {
+          wr.out("unchecked((int)", false);
+        }
         this.WalkNode(value, ctx, wr);
+        if ( narrowLit ) {
+          wr.out(")", false);
+        }
         ctx.unsetInExpr();
       } else {
         if ( nn.value_type == 6 ) {
@@ -51658,6 +51742,60 @@ class RangerCSharpClassWriter  extends RangerGenericClassWriter {
       }
     }
   };
+  csIsStringBox (cl) {
+    if ( cl.name != "RsBox_string" ) {
+      return false;
+    }
+    if ( cl.variables.length != 1 ) {
+      return false;
+    }
+    if ( cl.extends_classes.length > 0 ) {
+      return false;
+    }
+    const pv = cl.variables[0];
+    return pv.name == "v";
+  };
+  writeCsStringBox (wr) {
+    wr.out("public class RsBox_string {", true);
+    wr.indent(1);
+    wr.out("System.Text.StringBuilder sb;", true);
+    wr.out("string s = \"\";", true);
+    wr.out("bool fresh = true;", true);
+    wr.out("bool grown = false;", true);
+    wr.out("int nbytes = 0;", true);
+    wr.out("public int ByteLen() {", true);
+    wr.indent(1);
+    wr.out("if (nbytes < 0) { nbytes = RgU8.Len(v); }", true);
+    wr.out("return nbytes;", true);
+    wr.indent(-1);
+    wr.out("}", true);
+    wr.out("public string v {", true);
+    wr.indent(1);
+    wr.out("get { if (!fresh) { s = sb.ToString(); fresh = true; } return s; }", true);
+    wr.out("set { s = value; fresh = true; sb = null; nbytes = -1; }", true);
+    wr.indent(-1);
+    wr.out("}", true);
+    wr.out("public void Push(string x) {", true);
+    wr.indent(1);
+    wr.out("if (nbytes >= 0) {", true);
+    wr.indent(1);
+    wr.out("if (x.Length > 0 && (char.IsLowSurrogate(x[0]) || char.IsHighSurrogate(x[x.Length - 1]))) { nbytes = -1; }", true);
+    wr.out("else { nbytes += System.Text.Encoding.UTF8.GetByteCount(x); }", true);
+    wr.indent(-1);
+    wr.out("}", true);
+    wr.out("if (sb == null) {", true);
+    wr.indent(1);
+    wr.out("if (fresh && (!grown || s.Length + x.Length < 256)) { s = s + x; grown = true; return; }", true);
+    wr.out("sb = new System.Text.StringBuilder(v, System.Math.Max(512, 2 * (s.Length + x.Length)));", true);
+    wr.indent(-1);
+    wr.out("}", true);
+    wr.out("sb.Append(x);", true);
+    wr.out("fresh = false;", true);
+    wr.indent(-1);
+    wr.out("}", true);
+    wr.indent(-1);
+    wr.out("}", true);
+  };
   writeClass (node, ctx, orig_wr) {
     const cl = node.clDesc;
     if ( (cl == null) ) {
@@ -51691,6 +51829,10 @@ class RangerCSharpClassWriter  extends RangerGenericClassWriter {
     this.writeCSharpNativeEnums(ctx, wr);
     this.writeCSharpTraitInterfaces(ctx, wr);
     this.writeCSharpUnionInterfaces(ctx, wr);
+    if ( this.csIsStringBox(cl) ) {
+      this.writeCsStringBox(wr);
+      return;
+    }
     if ( cl.has_doc ) {
       const clDocWr = new RangerDocCommentWriter();
       clDocWr.writeCsDocForClass(cl, ctx, wr);
@@ -51906,6 +52048,44 @@ class RangerCSharpClassWriter  extends RangerGenericClassWriter {
     }
     wr.indent(-1);
     wr.out("}", true);
+  };
+  csIsWideLiteral (n) {
+    if ( n.value_type != 3 ) {
+      return false;
+    }
+    return n.int_value > 2147483647 || n.int_value < (0 - 2147483647) - 1;
+  };
+  csNarrowsOperator (node) {
+    if ( node.eval_type_name != "int" ) {
+      return false;
+    }
+    if ( node.children.length < 2 ) {
+      return false;
+    }
+    const fc = node.getFirst();
+    const opn = fc.vref;
+    const arith = (((opn == "+" || opn == "-") || opn == "*") || opn == "%") || opn == "/";
+    const bits = (opn == "bit_and" || opn == "bit_or") || opn == "bit_xor";
+    if ( (arith || bits) == false ) {
+      return false;
+    }
+    let i = 1;
+    while (i < node.children.length) {
+      if ( this.csIsWideLiteral(node.children[i]) ) {
+        return true;
+      }
+      i = i + 1;
+    };
+    return false;
+  };
+  operatorValuePrefix (node, ctx) {
+    if ( this.csNarrowsOperator(node) ) {
+      return "unchecked((int)(";
+    }
+    return "";
+  };
+  operatorValueSuffix (node, ctx) {
+    return "))";
   };
   csWriteOperand (arg, ctx, wr) {
     ctx.setInExpr();
@@ -75581,6 +75761,13 @@ class LiveCompiler  {
         if ( (typeof(node.evalCtx) !== "undefined" && node.evalCtx != null )  ) {
           evalCtx = node.evalCtx;
         }
+        let opWrap = "";
+        if ( ctx.expressionLevel() > 0 ) {
+          opWrap = this.langWriter.operatorValuePrefix(node, ctx);
+        }
+        if ( opWrap.length > 0 ) {
+          wr.out(opWrap, false);
+        }
         if ( (typeof(tplImpl) !== "undefined" && tplImpl != null )  ) {
           const opName = op.getSecond();
           if ( opName.hasFlag("returns") ) {
@@ -75589,6 +75776,9 @@ class LiveCompiler  {
           this.walkCommandList(tplImpl, node, evalCtx, wr);
         } else {
           this.findOpCode(op, node, evalCtx, wr);
+        }
+        if ( opWrap.length > 0 ) {
+          wr.out(this.langWriter.operatorValueSuffix(node, ctx), false);
         }
         this.finishWalkNode(wr);
         return;
@@ -90964,7 +91154,7 @@ RustReserved.operatorNames = function() {
   parts.push("pushString random rawbytechar read_file read_file_sync regex_test");
   parts.push("remove removeLast remove_index replace ret return reverse rs_abs");
   parts.push("rs_byte_at rs_byte_len rs_byte_slice rs_ceil rs_char_code rs_char_count");
-  parts.push("rs_bytes_extend rs_bytes_grow rs_bytes_push rs_char_from rs_dbg rs_div rs_f2i rs_find_bytes rs_floor rs_fmt");
+  parts.push("rs_bytes_extend rs_bytes_grow rs_bytes_push rs_char_from rs_dbg rs_str_bytes rs_box_push rs_box_byte_len rs_div rs_f2i rs_find_bytes rs_floor rs_fmt");
   parts.push("rs_fmt_dbg_f64 rs_fmt_prec rs_i2f rs_lower rs_map_len rs_map_remove");
   parts.push("rs_max rs_min rs_neg rs_panic rs_pow rs_powi rs_rem rs_sqrt rs_str_cmp");
   parts.push("rs_upper rs_wrap_u16 rs_wrap_u8 run_process_result set set_at");
@@ -97261,7 +97451,7 @@ class RustLower  {
     }
     if ( mode == "bytes" ) {
       seq = this.tmp("bs");
-      this.out.line(((("def " + seq) + ":charbuffer (to_charbuffer ") + sv.code) + ")");
+      this.out.line(((("def " + seq) + ":charbuffer (rs_str_bytes ") + sv.code) + ")");
       elemT = RsType.mk("int");
       elemCode = ((("(charAt " + seq) + " ") + idx) + ")";
     }
@@ -99648,7 +99838,7 @@ class RustLower  {
     }
     if ( (name == "len" && recvN.kind == "method") && (recvN.name == "as_bytes" || recvN.name == "bytes") ) {
       const s2 = this.lowerExpr(recvN.kid(0), RsType.mk("string"));
-      return RsExpr.of((("(rs_byte_len " + s2.code) + ")"), RsType.mk("int"));
+      return RsExpr.of(this.byteLenCode(s2.code), RsType.mk("int"));
     }
     if ( ((name == "collect" || name == "to_vec") || name == "cloned") || name == "copied" ) {
       if ( recvN.kind == "method" && (((recvN.name == "split" || recvN.name == "splitn") || recvN.name == "lines") || recvN.name == "split_whitespace") ) {
@@ -100287,7 +100477,7 @@ class RustLower  {
       return this.charMethod(rv, name, args, at);
     }
     if ( name == "len" ) {
-      return RsExpr.of((("(rs_byte_len " + c) + ")"), it);
+      return RsExpr.of(this.byteLenCode(c), it);
     }
     if ( name == "is_empty" ) {
       return RsExpr.of((("((strlen " + c) + ") == 0)"), bt);
@@ -100342,7 +100532,7 @@ class RustLower  {
     }
     if ( name == "push_str" || name == "push" ) {
       const x = this.arg0(args, st);
-      if ( this.target == "cpp" ) {
+      if ( this.target == "cpp" || this.target == "csharp" ) {
         this.strPush = x.code;
       }
       this.assignTo(at.kid(0), RsExpr.of((((("(rs_str_append " + c) + " ") + x.code) + ")"), st));
@@ -101239,8 +101429,13 @@ class RustLower  {
           if ( lv.backBad ) {
             this.unsupported(lhs, ("assigning to `" + lv.name) + "`, a `ref mut` binding of a whole `&mut` match subject");
           }
-          if ( this.strPush != "" && lv.iterVec == "" ) {
-            this.out.line((("str_append " + lv.rname) + " ") + this.strPush);
+          const csBoxPush = this.target == "csharp" && lv.rname.endsWith("_box.v");
+          if ( (this.strPush != "" && lv.iterVec == "") && (this.target != "csharp" || csBoxPush) ) {
+            if ( csBoxPush ) {
+              this.out.line((("rs_box_push " + lv.rname.substring(0, lv.rname.length - 2 )) + " ") + this.strPush);
+            } else {
+              this.out.line((("str_append " + lv.rname) + " ") + this.strPush);
+            }
           } else {
             this.out.line((lv.rname + " = ") + v.code);
           }
@@ -101276,7 +101471,7 @@ class RustLower  {
           }
         }
       }
-      if ( this.strPush != "" ) {
+      if ( this.strPush != "" && this.target != "csharp" ) {
         this.out.line((((("str_append " + recv) + ".") + fname) + " ") + this.strPush);
       } else {
         this.out.line((((recv + ".") + fname) + " = ") + v.code);
@@ -101976,7 +102171,7 @@ class RustLower  {
     } else {
       if ( mode == "bytes" ) {
         seq = this.tmp("bs");
-        this.out.line(((("def " + seq) + ":charbuffer (to_charbuffer ") + bv.code) + ")");
+        this.out.line(((("def " + seq) + ":charbuffer (rs_str_bytes ") + bv.code) + ")");
         elemT = RsType.mk("int");
         elemCode = ((("(charAt " + seq) + " ") + cur2) + ")";
       } else {
@@ -103911,6 +104106,41 @@ class RustLower  {
     }
     return op;
   };
+  byteLenCode (code) {
+    if ( this.target == "csharp" && code.endsWith("_box.v") ) {
+      if ( code.indexOf(" ") < 0 && code.indexOf("(") < 0 ) {
+        return ("(rs_box_byte_len " + code.substring(0, code.length - 2 )) + ")";
+      }
+    }
+    return ("(rs_byte_len " + code) + ")";
+  };
+  boxOfPlace (place, code, bc) {
+    if ( place.kind != "path_expr" ) {
+      return "";
+    }
+    if ( place.kids.length == 0 ) {
+      return "";
+    }
+    const pp = place.kid(0);
+    if ( pp.kids.length != 1 ) {
+      return "";
+    }
+    const bl = this.scope.lookup(this.lastSeg(pp));
+    if ( (bl == null) ) {
+      return "";
+    }
+    const b = bl;
+    if ( b.rname.endsWith("_box.v") == false ) {
+      return "";
+    }
+    if ( code != b.rname ) {
+      return "";
+    }
+    if ( this.boxClass(b.ty) != bc ) {
+      return "";
+    }
+    return b.rname.substring(0, b.rname.length - 2 );
+  };
   boxedCall (head, f, args, owner, extra, at) {
     const env = this.methodEnv(owner);
     let codes = [];
@@ -103931,8 +104161,14 @@ class RustLower  {
           place = place.kid(0);
         }
         const cur = this.lowerExpr(place, pty);
-        const bn = this.tmp("box");
         const bc = this.boxClass(pty);
+        const same = this.boxOfPlace(place, cur.code, bc);
+        if ( same != "" ) {
+          codes.push(same);
+          i = i + 1;
+          continue;
+        }
+        const bn = this.tmp("box");
         this.out.line(((("def " + bn) + ":") + bc) + ((" (new " + bc) + ")"));
         const mv = this.boxMoveOp(pty);
         if ( mv != "" ) {

@@ -538,6 +538,16 @@ class RangerGenericClassWriter {
     return false
   }
 
+  ; Text a target writes around the value of an operator inside an
+  ; expression; "" (the default) writes nothing. The suffix is asked only
+  ; when the prefix was not empty.
+  fn operatorValuePrefix:string (node:CodeNode ctx:RangerAppWriterContext) {
+    return ""
+  }
+  fn operatorValueSuffix:string (node:CodeNode ctx:RangerAppWriterContext) {
+    return ""
+  }
+
   fn addSystemImport:void (cl:RangerAppClassDesc ctx:RangerAppWriterContext wr:CodeWriter) {
     if cl.is_system {
       def langName (ctx.getTargetLang())
@@ -604,13 +614,95 @@ class RangerGenericClassWriter {
             ; character")
             encoded_str = (encoded_str + (this.controlEscape(cc ctx)))
           } {
-            encoded_str = (encoded_str + (substring node.string_value ii (ii + 1)))
+            def nl:int (this.literalNewlineCode(node.string_value ii cc ctx))
+            if (nl > 0) {
+              ; one unit on a UTF-16 or code point host, the UTF-8 bytes on
+              ; a byte host
+              if (nl != cc) {
+                ii = ii + (this.utf8Width(nl) - 1)
+              }
+              encoded_str = (encoded_str + (this.unicodeEscape(nl ctx)))
+            } {
+              encoded_str = (encoded_str + (substring node.string_value ii (ii + 1)))
+            }
           }
         }
       }
       ii = ii + 1
     }
     return encoded_str   
+  }
+
+  ; A character above ASCII that the target's lexer reads as a line break
+  ; inside a string literal, so it may not be written raw: C# counts NEL
+  ; (U+0085), LINE SEPARATOR (U+2028) and PARAGRAPH SEPARATOR (U+2029) as
+  ; new-line characters, and a raw one ends the literal ("Newline in
+  ; constant"). Answers that code point when one starts at `ii`, else 0.
+  ; `cc` is the host's unit there: the code point itself on a UTF-16 or code
+  ; point host, its first UTF-8 byte (C2 / E2) on a byte host.
+  fn literalNewlineCode:int (s:string ii:int cc:int ctx:RangerAppWriterContext) {
+    if ((ctx.getTargetLang()) != "csharp") {
+      return 0
+    }
+    ; the first unit of "é": the character itself (E9) on a UTF-16 or code
+    ; point host, its first UTF-8 byte (C3) on a byte host
+    def eUnit@(units):int (charAt "é" 0)
+    def eUnits:int 2
+    if (eUnit == 233) {
+      eUnits = 1
+    }
+    if ((cc == 133) || (cc == 8232) || (cc == 8233)) {
+      ; 0x85 is also a continuation byte on a byte host, but there it never
+      ; starts a character, and one that follows C2 is taken below
+      if (eUnits == 1) {
+        return cc
+      }
+    }
+    if (eUnits == 1) {
+      return 0
+    }
+    def n@(units):int (strlen s)
+    if ((cc == 194) && ((ii + 1) < n)) {
+      if ((charAt s (ii + 1)) == 133) {
+        return 133
+      }
+    }
+    if ((cc == 226) && ((ii + 2) < n)) {
+      if ((charAt s (ii + 1)) == 128) {
+        def c3:int (charAt s (ii + 2))
+        if (c3 == 168) {
+          return 8232
+        }
+        if (c3 == 169) {
+          return 8233
+        }
+      }
+    }
+    return 0
+  }
+  fn utf8Width:int (cp:int) {
+    if (cp < 128) {
+      return 1
+    }
+    if (cp < 2048) {
+      return 2
+    }
+    if (cp < 65536) {
+      return 3
+    }
+    return 4
+  }
+  ; `\uHHHH` for a code point below U+10000.
+  fn unicodeEscape:string (cp:int ctx:RangerAppWriterContext) {
+    def hex:string "0123456789abcdef"
+    def out:string ((strfromcode 92) + "u")
+    def shift:int 4096
+    while (shift > 0) {
+      def d:int ((idiv cp shift) % 16)
+      out = out + (substring hex d (d + 1))
+      shift = (idiv shift 16)
+    }
+    return out
   }
 
   ; A control character in the target's string literal syntax: C++ octal

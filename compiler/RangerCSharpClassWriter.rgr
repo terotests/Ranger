@@ -579,7 +579,18 @@ class RangerCSharpClassWriter {
         wr.out(' = ' false)
         ctx.setInExpr()
         def value:CodeNode (node.getThird())
+        def narrowLit:boolean false
+        def pnn:CodeNode (unwrap p.nameNode)
+        if (pnn.type_name == "int") {
+          narrowLit = (this.csIsWideLiteral(value))
+        }
+        if narrowLit {
+          wr.out("unchecked((int)" false)
+        }
         this.WalkNode(value ctx wr)
+        if narrowLit {
+          wr.out(")" false)
+        }
         ctx.unsetInExpr()
       } {
         if (nn.value_type == RangerNodeType.Array) {
@@ -768,6 +779,72 @@ class RangerCSharpClassWriter {
     }
   }
 
+  ; The Rust front-end's `&mut String` place, RsBox_string (one field, `v`).
+  ; A C# string is immutable, so `out.push_str(x)` on it was `v = v + x`, a
+  ; copy of all of v per append, and a function that writes its output into
+  ; a `&mut String` a piece at a time (a JSON writer) was quadratic. Here the
+  ; box keeps a StringBuilder: Push appends to it, and `v` is made from it
+  ; once when read. Reads and writes of `v` are as before.
+  fn csIsStringBox:boolean (cl:RangerAppClassDesc) {
+    if (cl.name != "RsBox_string") {
+      return false
+    }
+    if ((array_length cl.variables) != 1) {
+      return false
+    }
+    if ((array_length cl.extends_classes) > 0) {
+      return false
+    }
+    def pv:RangerAppParamDesc (itemAt cl.variables 0)
+    return (pv.name == "v")
+  }
+  fn writeCsStringBox:void (wr:CodeWriter) {
+    wr.out("public class RsBox_string {" true)
+    wr.indent(1)
+    wr.out("System.Text.StringBuilder sb;" true)
+    wr.out("string s = \"\";" true)
+    wr.out("bool fresh = true;" true)
+    wr.out("bool grown = false;" true)
+    ; the UTF-8 length of v, -1 when it has to be counted
+    wr.out("int nbytes = 0;" true)
+    wr.out("public int ByteLen() {" true)
+    wr.indent(1)
+    wr.out("if (nbytes < 0) { nbytes = RgU8.Len(v); }" true)
+    wr.out("return nbytes;" true)
+    wr.indent(-1)
+    wr.out("}" true)
+    wr.out("public string v {" true)
+    wr.indent(1)
+    wr.out("get { if (!fresh) { s = sb.ToString(); fresh = true; } return s; }" true)
+    wr.out("set { s = value; fresh = true; sb = null; nbytes = -1; }" true)
+    wr.indent(-1)
+    wr.out("}" true)
+    wr.out("public void Push(string x) {" true)
+    wr.indent(1)
+    ; a lone surrogate at the join may pair up (a low one first in x, a high
+    ; one last): counted again then
+    wr.out("if (nbytes >= 0) {" true)
+    wr.indent(1)
+    wr.out("if (x.Length > 0 && (char.IsLowSurrogate(x[0]) || char.IsHighSurrogate(x[x.Length - 1]))) { nbytes = -1; }" true)
+    wr.out("else { nbytes += System.Text.Encoding.UTF8.GetByteCount(x); }" true)
+    wr.indent(-1)
+    wr.out("}" true)
+    wr.out("if (sb == null) {" true)
+    wr.indent(1)
+    ; the first append to a box (often a box made for one call) is a plain
+    ; concatenation; a second one starts the builder
+    wr.out("if (fresh && (!grown || s.Length + x.Length < 256)) { s = s + x; grown = true; return; }" true)
+    wr.out("sb = new System.Text.StringBuilder(v, System.Math.Max(512, 2 * (s.Length + x.Length)));" true)
+    wr.indent(-1)
+    wr.out("}" true)
+    wr.out("sb.Append(x);" true)
+    wr.out("fresh = false;" true)
+    wr.indent(-1)
+    wr.out("}" true)
+    wr.indent(-1)
+    wr.out("}" true)
+  }
+
   fn writeClass:void (node:CodeNode ctx:RangerAppWriterContext orig_wr:CodeWriter) {
     def cl:RangerAppClassDesc node.clDesc
     if (null? cl) {
@@ -810,6 +887,10 @@ class RangerCSharpClassWriter {
     this.writeCSharpNativeEnums(ctx wr)
     this.writeCSharpTraitInterfaces(ctx wr)
     this.writeCSharpUnionInterfaces(ctx wr)
+    if (this.csIsStringBox((unwrap cl))) {
+      this.writeCsStringBox(wr)
+      return
+    }
     if cl.has_doc {
       def clDocWr:RangerDocCommentWriter (new RangerDocCommentWriter)
       clDocWr.writeCsDocForClass((unwrap cl) ctx wr)
@@ -1031,6 +1112,52 @@ class RangerCSharpClassWriter {
   ; `foreach` takes one enumerator for the whole loop, so a body that adds to
   ; the list throws InvalidOperationException where the index form saw the
   ; growth.
+  ; Ranger `int` is C# `int`, 32 bits, as on C++. An integer literal outside
+  ; that range (`& 4294967295`, `2166136261`) is a C# `long`, so the
+  ; expression it sits in is `long` too and assigning it to an `int` is
+  ; CS0266. C++ narrows such a value implicitly; C# is told to, with
+  ; `unchecked((int)(...))`, which keeps the low 32 bits exactly as C++
+  ; does. A comparison is not narrowed: `m >= 2147483648` stays a 64-bit
+  ; compare, as on C++.
+  fn csIsWideLiteral:boolean (n:CodeNode) {
+    if (n.value_type != RangerNodeType.Integer) {
+      return false
+    }
+    return ((n.int_value > 2147483647) || (n.int_value < (0 - 2147483647 - 1)))
+  }
+  fn csNarrowsOperator:boolean (node:CodeNode) {
+    if (node.eval_type_name != "int") {
+      return false
+    }
+    if ((array_length node.children) < 2) {
+      return false
+    }
+    def fc:CodeNode (node.getFirst())
+    def opn:string fc.vref
+    def arith:boolean ((opn == "+") || (opn == "-") || (opn == "*") || (opn == "%") || (opn == "/"))
+    def bits:boolean ((opn == "bit_and") || (opn == "bit_or") || (opn == "bit_xor"))
+    if ((arith || bits) == false) {
+      return false
+    }
+    def i:int 1
+    while (i < (array_length node.children)) {
+      if (this.csIsWideLiteral((itemAt node.children i))) {
+        return true
+      }
+      i = i + 1
+    }
+    return false
+  }
+  fn operatorValuePrefix:string (node:CodeNode ctx:RangerAppWriterContext) {
+    if (this.csNarrowsOperator(node)) {
+      return "unchecked((int)("
+    }
+    return ""
+  }
+  fn operatorValueSuffix:string (node:CodeNode ctx:RangerAppWriterContext) {
+    return "))"
+  }
+
   fn csWriteOperand:void (arg:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
     ctx.setInExpr()
     this.WalkNode(arg ctx wr)
