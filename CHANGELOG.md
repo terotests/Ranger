@@ -26,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 
+- **C# (Rust front-end): `&s[a..b]` at byte positions reads in place.** It
+  encoded the whole string to UTF-8 per slice (`RgU8.Slice`: an ASCII
+  string's chars are its bytes, else the cached bytes), so splitting a long
+  string was quadratic (CErXes `String.split` on .NET).
+
 - **C# (Rust front-end): CErXes on .NET about twice as fast** (JSZip
   18.6 s -> 9.7 s, ExcelJS 27 s -> 18 s, the CPU set 1.3-2.3x).
   - A Clone struct whose fields no code assigns, borrows `&mut` or binds by
