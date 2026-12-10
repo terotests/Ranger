@@ -85,6 +85,16 @@ fn run_ops(ops: &Vec<int>) -> int {
     acc
 }
 
+/// `&s[a..b]` at byte positions: RgU8.Slice on C#.
+fn first_word(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut i: usize = 0;
+    while i < b.len() && b[i] != b' ' {
+        i += 1;
+    }
+    String::from(&s[0..i])
+}
+
 pub struct Speed {}
 
 impl Speed {
@@ -112,6 +122,8 @@ impl Speed {
         let ops2 = vec![0, 3];
         let ops3 = vec![1, 5];
         out.push_str(&format!(" {} {} {}", run_ops(&ops1), run_ops(&ops2), run_ops(&ops3)));
+        out.push_str(" ");
+        out.push_str(&first_word("h\u{e9}llo world"));
         out
     }
 }

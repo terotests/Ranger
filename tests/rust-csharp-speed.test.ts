@@ -16,6 +16,8 @@
 //   level of its own). Arms after a guard stay in order inside `default`.
 // - A union case nothing extends is `sealed`, so `x is Case` is one type
 //   handle compare.
+// - `&s[a..b]` (byte positions) is RgU8.Slice: an encoding of the whole
+//   text per slice made a split of a long string quadratic.
 
 import { describe, it, expect } from "vitest";
 import * as fs from "fs";
@@ -25,7 +27,7 @@ import { spawnSync } from "child_process";
 const ROOT = path.resolve(__dirname, "..");
 const SRC = "tests/fixtures/rust_csharp_speed/app.rgr";
 const OUT = path.join(ROOT, "tests", ".output", "rust-csharp-speed");
-const EXPECTED = "1.5 1 7 012345678901 one,three-four,three-four,eight,big,other,seven, 354 3 1010";
+const EXPECTED = "1.5 1 7 012345678901 one,three-four,three-four,eight,big,other,seven, 354 3 1010 h\u00e9llo";
 
 function hasDotnet(): boolean {
   return spawnSync("dotnet", ["--version"], { encoding: "utf8" }).status === 0;
@@ -58,6 +60,7 @@ describe("Rust lowering on C#: speed forms", () => {
     expect(cs).toContain("switch (code )");
     expect(cs).toContain("switch (op )");
     expect(cs).toContain("sealed class K_Num");
+    expect(cs).toContain("RgU8.Slice(s, 0, i)");
   });
 
   // the dotnet SDK: the Rust prelude's C# uses ranges (C# 8), which Mono's

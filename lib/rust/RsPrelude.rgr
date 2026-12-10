@@ -1202,6 +1202,11 @@ static class RgU8 {
     }
     return Bytes(s)[i];
   }
+  // `&s[a..b]` (byte positions): an ASCII string's chars are its bytes
+  public static string Slice(string s, int a, int b) {
+    if (Len(s) == s.Length) { return s.Substring(a, b - a); }
+    return System.Text.Encoding.UTF8.GetString(Bytes(s), a, b - a);
+  }
 }
 ")
       )
@@ -1210,6 +1215,63 @@ static class RgU8 {
   }
   rs_byte_slice _:string (s:string a:int b:int) {
     templates {
+      ; C#: through RgU8 (an encoding of the whole text per slice made a
+      ; split of a long string quadratic)
+      csharp ( "RgU8.Slice(" (e 1) ", " (e 2) ", " (e 3) ")"
+(polyfill "after_imports" "
+// `s.len()`, `s.as_bytes()[i]` and `s.bytes()` of a Rust string: its UTF-8
+// bytes. A C# string is UTF-16, so each of these was an encoding of the
+// whole text (Encoding.UTF8.GetBytes), and a loop over a long string's bytes,
+// or a length check per character read, was quadratic. The bytes of the
+// last few strings asked about are kept: strings are immutable, so they
+// cannot go stale, and they are only read. An ASCII string (a char below
+// 0x80 each) is read in place. Lone surrogates count as U+FFFD (3 bytes),
+// as Encoding.UTF8 writes them.
+static class RgU8 {
+  [System.ThreadStatic] static string[] keys;
+  [System.ThreadStatic] static byte[][] vals;
+  [System.ThreadStatic] static int next;
+  public static byte[] Bytes(string s) {
+    if (keys == null) { keys = new string[4]; vals = new byte[4][]; }
+    for (int j = 0; j < 4; j++) {
+      if (object.ReferenceEquals(keys[j], s)) { return vals[j]; }
+    }
+    byte[] b = System.Text.Encoding.UTF8.GetBytes(s);
+    keys[next] = s; vals[next] = b; next = (next + 1) & 3;
+    return b;
+  }
+  [System.ThreadStatic] static string[] lkeys;
+  [System.ThreadStatic] static int[] lvals;
+  [System.ThreadStatic] static int lnext;
+  // the UTF-8 length of the last 8 long strings asked, by reference: a loop
+  // of s.len() checks over one long string read all of it per check
+  public static int Len(string s) {
+    if (s.Length < 64) { return System.Text.Encoding.UTF8.GetByteCount(s); }
+    if (lkeys == null) { lkeys = new string[8]; lvals = new int[8]; }
+    for (int j = 0; j < 8; j++) {
+      if (object.ReferenceEquals(lkeys[j], s)) { return lvals[j]; }
+    }
+    int n = System.Text.Ascii.IsValid(s) ? s.Length : System.Text.Encoding.UTF8.GetByteCount(s);
+    lkeys[lnext] = s; lvals[lnext] = n; lnext = (lnext + 1) & 7;
+    return n;
+  }
+  public static int At(string s, int i) {
+    if (i < s.Length && s.Length < 64) {
+      // the chars before i ASCII: byte i is char i
+      bool ascii = true;
+      for (int k = 0; k <= i; k++) { if (s[k] >= 0x80) { ascii = false; break; } }
+      if (ascii) { return s[i]; }
+    }
+    return Bytes(s)[i];
+  }
+  // `&s[a..b]` (byte positions): an ASCII string's chars are its bytes
+  public static string Slice(string s, int a, int b) {
+    if (Len(s) == s.Length) { return s.Substring(a, b - a); }
+    return System.Text.Encoding.UTF8.GetString(Bytes(s), a, b - a);
+  }
+}
+")
+      )
       * @macro(true) ( "(substring (to_charbuffer " "(" (e 1) ")" ") " "(" (e 2) ")" " " "(" (e 3) ")" ")" )
     }
   }
@@ -1269,6 +1331,11 @@ static class RgU8 {
       if (ascii) { return s[i]; }
     }
     return Bytes(s)[i];
+  }
+  // `&s[a..b]` (byte positions): an ASCII string's chars are its bytes
+  public static string Slice(string s, int a, int b) {
+    if (Len(s) == s.Length) { return s.Substring(a, b - a); }
+    return System.Text.Encoding.UTF8.GetString(Bytes(s), a, b - a);
   }
 }
 ")
@@ -1389,6 +1456,11 @@ static class RgU8 {
       if (ascii) { return s[i]; }
     }
     return Bytes(s)[i];
+  }
+  // `&s[a..b]` (byte positions): an ASCII string's chars are its bytes
+  public static string Slice(string s, int a, int b) {
+    if (Len(s) == s.Length) { return s.Substring(a, b - a); }
+    return System.Text.Encoding.UTF8.GetString(Bytes(s), a, b - a);
   }
 }
 ")
