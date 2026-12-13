@@ -31,7 +31,7 @@ rgrc program.rgr -l=go -d=./bin -o=program.go
 | --- | --- |
 | `-l=<target>` | The target language. One of `es6`, `go`, `scala`, `java7`, `swift3`, `swift6`, `kotlin`, `dart`, `cpp`, `php`, `csharp`, `python`, `rust`. |
 | `-d=<directory>` | The output directory. The default is `bin/`. |
-| `-o=<file>` | The output file. The default is `output.<extension>`. |
+| `-o=<file>` | The output file. The default is the name of the source file with the extension of the target (`hello.rgr` gives `hello.go`). |
 | `-typescript` | Write JavaScript with TypeScript annotations. |
 | `-nodemodule` | Export the classes as CommonJS modules. |
 | `-esm` | Export the classes as ES6 modules. |

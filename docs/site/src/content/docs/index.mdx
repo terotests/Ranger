@@ -1,6 +1,6 @@
 ---
 title: About this documentation
-description: Technical documentation of the Ranger language. The operator reference is generated from the compiler sources of each release.
+description: Technical documentation of the Ranger language. The operator reference is generated from the compiler sources of the commit that publishes the site.
 ---
 
 Ranger is a programming language with a compiler that writes source code in
@@ -18,7 +18,7 @@ Rust, Python, Java, Kotlin, Dart, Swift, C#, C++, PHP and Scala.
 ## How the reference is made
 
 The reference is not written by hand and it is not a copy of the compiler
-sources. A tool does these steps on each release:
+sources. A tool does these steps each time the site is published:
 
 1. The Ranger parser reads the operator sources: `compiler/Lang.rgr` and the
    library files in `lib/`.
@@ -28,8 +28,9 @@ sources. A tool does these steps on each release:
    code on an operator page is the output of that compilation.
 4. The pages are written from the model and from the compilation results.
 
-The compiler that writes the reference is the compiler of the release. The
-documentation and the compiler therefore cannot disagree.
+The compiler that writes the reference is the compiler of the commit that
+publishes the site. The documentation and the compiler therefore cannot
+disagree.
 
 ## The rules of the text
 
@@ -46,5 +47,3 @@ does not recommend Ranger.
   this documentation.
 - The [Licenses](/Ranger/docs/start/licenses/) page states the MIT license of
   the compiler and the AGPL of the gallery directory.
-- The [Office documentation](/Ranger/office/reference/) describes EVG and the
-  Office applications. It is AGPL, because it quotes gallery sources.

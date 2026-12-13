@@ -5,9 +5,8 @@ The Ranger documentation, published at
 and the games site holds `/games/`; one GitHub Pages deployment assembles
 them (`.github/workflows/deploy-pages.yml`).
 
-The Office applications (EVG, Word, Excel, PowerPoint, charts, diagrams) have
-their own site at [`/office/reference/`](https://terotests.github.io/Ranger/office/reference/),
-built from `gallery/office/docs/` because those pages quote AGPL sources. See
+The Office reference (`gallery/office/docs/`) is no longer published from this
+repository: it needs the private terotests/RangerPPTX. See
 [`gallery/office/docs/README.md`](../gallery/office/docs/README.md).
 
 Pages **Source** must be **GitHub Actions**. A branch/Jekyll source makes
