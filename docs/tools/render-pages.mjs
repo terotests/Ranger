@@ -24,6 +24,9 @@ function escapeYaml(text) {
 
 function frontMatter({ title, description, sidebarOrder, tableOfContents }) {
   const lines = ["---", `title: "${escapeYaml(title)}"`];
+  // A generated page is not in git, so Starlight's "Edit page" link would
+  // point to a file that does not exist.
+  lines.push("editUrl: false");
   if (description) {
     lines.push(`description: "${escapeYaml(description)}"`);
   }

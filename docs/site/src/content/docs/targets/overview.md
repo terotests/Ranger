@@ -24,7 +24,7 @@ The option `-l=<target>` selects the target language.
 | C# | `-l=csharp` | `.cs` | |
 | C++ | `-l=cpp` | `.cpp` | Some operators add a polyfill function. |
 | PHP | `-l=php` | `.php` | The main routine is at the top level of the file. |
-| Scala | `-l=scala` | `.scala` | The main routine compiles to `object AppMain extends App`. |
+| Scala | `-l=scala` | `.scala` | The main routine compiles to `object App<Name> extends App`. |
 
 ## What the tests prove
 
@@ -68,31 +68,17 @@ writes one test for each case of the group. The operator `case` does not
 accept a group, because it must bind a narrowed value, and no target has a
 type for the group on every writer. Use `is` for the test of a group.
 
-**The limit of the Rust target.** A value of a case type does not become a
-value of the union type at an argument. The program below does not compile,
-because `add` takes the union and `n` has the type of the case:
-
-```lisp
-def n:Value (new Value.Num(2.0))
-p.add(n)          ; expected &union_Value, found &Value_Num
-```
-
-Give the value a name of the union type first. The writer then wraps the value:
-
-```lisp
-def n:Value (new Value.Num(2.0))
-def v:Value n
-p.add(v)
-```
-
 The tests `tests/shapes.test.ts` and `tests/is-operator.test.ts` compile and
-run the fixtures on the toolchains that the job has. The llvm writer has no
-template for `case`, so it compiles no shape.
+run the fixtures on the toolchains that the job has. They do not run the llvm
+target. The llvm writer compiles a shape and its `is` test runs, but a `case`
+binding stops the program at run time, and a case with a `string` field calls
+`ranger_strdup`, which the C runtime does not define.
 
 ## Other targets in the language file
 
-The file `compiler/Lang.rgr` declares more targets than the command line lists:
-`es5`, `ts`, `flow`, `nim` and `llvm`. Their template coverage is small. The
+The file `compiler/Lang.rgr` declares more targets than the table above lists:
+`es5`, `ts`, `flow`, `nim` and `llvm`. `-l=llvm` is accepted on the command
+line; the others are not. Their template coverage is small. The
 [coverage page](/Ranger/docs/reference/coverage/) counts the templates per
 target, and the count states the true condition of each one.
 
@@ -105,10 +91,12 @@ The compiler writes the main routine in the form of the target:
 | JavaScript | `function __js_main()` and a call at the end of the file |
 | Go, Rust, C++ | `func main`, `fn main`, `int main` |
 | Java, C# | A static `main` method of the class |
+| Kotlin | Top-level `fun main(args : Array<String>)` |
 | Python | `def main()` with a `__main__` guard |
 | Dart | Top-level `void main(List<String> args)` |
+| Swift | `func __main__swift()` and a call at the end of the file |
 | PHP | Statements at the top level |
-| Scala | `object AppMain extends App` |
+| Scala | `object App<Name> extends App`, where `<Name>` is the class that holds `main` |
 
 The reference shows the body of that function for each operator, and the
 complete file is behind the link under the code.
@@ -123,17 +111,21 @@ each target.
 
 ## Differences that a program must know
 
-- **Integer width.** Ranger has one integer type. JavaScript, Python, PHP, Go
-  and Rust give a 64 bit integer. C++, C#, Java and Kotlin give a 32 bit
-  integer. `(100000 * 100000)` is `10000000000` on the first group and
-  `1410065408` on the second. On C++ the overflow is undefined behaviour.
+- **Integer width.** Ranger has one integer type. Python, PHP, Go and Rust
+  give a 64 bit integer. JavaScript gives a double, which holds an integer
+  exactly up to 2⁵³. C++, C#, Java and Kotlin give a 32 bit integer.
+  `(100000 * 100000)` is `10000000000` on Python, PHP, Go, Rust and
+  JavaScript, and `1410065408` on the 32 bit targets. On C++ the overflow is undefined behaviour.
   Use `int64` when the program must cross 2³¹ on every target.
 - **Integer division.** `/` on two integers gives a double. Use `idiv` when
-  the program needs a whole number. `idiv` truncates toward zero.
+  the program needs a whole number. `idiv` truncates toward zero on every
+  target except Python, where it writes `//` and rounds down:
+  `(idiv -7 2)` is `-3` on JavaScript, Go, C++, Rust, PHP and Java, and `-4`
+  on Python.
   `to_int` converts a double to an integer.
 - **`to_int` of a negative double.** The reference semantics is floor:
   `(to_int -1.5)` is `-2`. JavaScript, C++, Python, PHP, Rust and Go follow
-  it; C#, Swift, Kotlin and Scala still truncate toward zero (`-1`), so the
+  it; Java, C#, Swift, Kotlin and Scala still truncate toward zero (`-1`), so the
   two families differ on every negative value until those targets are
   aligned.
 - **The remainder of a negative number.** The sign of the result of `%` follows

@@ -126,33 +126,41 @@ wildcard is a compile error.
 
 ```lisp
 fn describe:string (v:Value) {
+    def out:string ""
     match v {
         Nothing {
-            return "nothing"
+            out = "nothing"
         }
         Num n {
-            return (to_string n.value)
+            out = (to_string n.value)
         }
         Text t {
-            return t.value
+            out = t.value
         }
     }
+    return out
 }
 ```
+
+The function returns after the `match`. A `return` in each arm is not enough:
+the compiler does not count a `match` as a statement that returns on every
+path, and it reports "Function does not return any values!".
 
 The more important form is a match over a **group** type. Exhaustiveness is
 relative to the declared type, not to the whole shape:
 
 ```lisp
 fn describePrintable:string (v:Value.Printable) {
+    def out:string ""
     match v {
         Num n {
-            return (to_string n.value)
+            out = (to_string n.value)
         }
         Text t {
-            return t.value
+            out = t.value
         }
     }
+    return out
 }
 ```
 
