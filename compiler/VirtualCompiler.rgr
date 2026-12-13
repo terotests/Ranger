@@ -615,7 +615,7 @@ class tester {
     def valid_options:[string] ([] _:string
       ('l'  ('Selected language, one of ' + ( join allowed_languages ', ')) 
       'd'  'output directory, default directory is "bin/"'
-      'o'  'output file, default is "output.<language>"'
+      'o'  'output file, default is the source name with the extension of the target'
       'classdoc'  'write class documentation .md file'
       'operatordoc'  'write operator documention into .md file'
       'apidoc'  'write the API documentation artifacts into this subdirectory'

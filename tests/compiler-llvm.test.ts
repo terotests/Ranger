@@ -182,6 +182,14 @@ describe("Ranger Compiler - LLVM / Low IR backend", () => {
     expect(ll).toContain("call i32 @Counter_get");
   });
 
+  it("freestanding: string fields do not call the undeclared ranger_strdup", () => {
+    // compileToLl runs the IR verifier, which rejected the constructors with
+    // "use of undefined value '@ranger_strdup'".
+    const ll = compileToLl(`${FIXTURES}/llvm_string_field.rgr`, ["-freestanding"]);
+    expect(ll).not.toContain("@ranger_strdup");
+    expect(ll).toContain("@StringFieldDemo_run");
+  });
+
   it("compiles Lang array/map operators to LLVM IR with runtime helpers", () => {
     const ll = normalizeLl(
       compileToLl(`${FIXTURES}/llvm_array_map_lang.rgr`, ["-freestanding"])

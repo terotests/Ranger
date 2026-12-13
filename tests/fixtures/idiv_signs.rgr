@@ -1,0 +1,14 @@
+; idiv truncates toward zero on every target. Python's // rounds down, so the
+; Python template calls rg_idiv.
+fn main:void () {
+    def m7:int -7
+    def p7:int 7
+    def two:int 2
+    def mtwo:int -2
+    def m6:int -6
+    print (to_string (idiv m7 two))
+    print (to_string (idiv p7 mtwo))
+    print (to_string (idiv m7 mtwo))
+    print (to_string (idiv p7 two))
+    print (to_string (idiv m6 two))
+}

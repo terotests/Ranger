@@ -4549,7 +4549,17 @@ inline std::string r_double_to_string(double v) {
                 rust ( (custom _) )
                 kotlin ( (e 1) " / " (e 2) )
                 dart ( "((" (e 1) ") ~/ (" (e 2) "))" )
-                python ( "((" (e 1) ") // (" (e 2) "))" )
+                ; Python's // rounds toward minus infinity; every other target
+                ; truncates toward zero, so (idiv -7 2) is -3 everywhere.
+                python ( "rg_idiv(" (e 1) ", " (e 2) ")"
+                (polyfill "after_imports" "
+def rg_idiv(a, b):
+    q = a // b
+    if q < 0 and q * b != a:
+        q = q + 1
+    return q
+")
+                )
                 java7 ( "((" (e 1) ") / (" (e 2) "))" )
                 php ( "intdiv(" (e 1) ", " (e 2) ")" )
                 * ( (e 1) " / " (e 2) )
