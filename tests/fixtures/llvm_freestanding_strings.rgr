@@ -1,0 +1,34 @@
+; String operations on a freestanding llvm target. Each of these emitted a
+; call to a function the module never declared (strcmp, strlen, sprintf, and
+; the ranger_str_* helpers under -wasmrc), which llvm rejects.
+shape Value {
+    case Text {
+        def s:string ""
+    }
+    case Nothing
+}
+
+class FreestandingStrings {
+    sfn run:int () {
+        def a:string "x"
+        def b:string "y"
+        def n:int 0
+        if (a == b) {
+            n = 1
+        }
+        if (a != b) {
+            n = n + 2
+        }
+        def c:string (a + b)
+        def d:string (to_string 1.5)
+        def e:string (to_string 42)
+        def v:Value (new Value.Text("hi"))
+        def w:Value (new Value.Text("hi"))
+        if (v == w) {
+            n = n + 8
+        }
+        print d
+        print e
+        return (n + (strlen c))
+    }
+}
