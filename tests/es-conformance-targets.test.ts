@@ -90,15 +90,13 @@ const KNOWN_TARGET_GAPS: Record<string, number> = {
   // only byte-model target and is not on the engine's gated path
   // (npm run test:tsengine covers go/kotlin/python/csharp/dart/swift6).
   cpp: 26,
-  // 5 probes, newly VISIBLE rather than newly broken: the Python engine could
-  // not be built at all until ISSUES.md #80 was fixed -- it emitted
-  // `fnV.functionNodeOf().async` against a `self._async` declaration -- so
-  // this leg has never reported before. Four are negative zero not surviving
-  // an operation (`math-pow-negzero-odd`, `neg-zero-remainder`,
-  // `mathzero-ceil-neg-frac`, `mathzero-round-neg-half`), where 1/-0 answers
-  // +Infinity instead of -Infinity. The fifth is `uni-lastindexof`, which
-  // Rust gets wrong the same way. 2,061 of 2,066 agree with es6.
-  python: 5,
+  // 1 probe: `uni-lastindexof`. The engine converted Python's search result
+  // (a code-point index) as if it were a UTF-8 byte offset; fixed in
+  // terotests/componentengine#235 -- when ranger.json pins that commit this
+  // entry goes. The four negative-zero probes this list also held were the
+  // Python writer printing a double literal as an int (`0.0` as `0`), fixed
+  // in the compiler.
+  python: 1,
 };
 
 function hasTool(name: string): boolean {

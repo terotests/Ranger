@@ -8722,7 +8722,17 @@ inline std::string r_double_to_string(double v) {
                 go ("strconv.FormatFloat(" (e 1) ",'f', -1, 64)" (imp "strconv"))
                 swift3 ("String(" (e 1) ")")
                 swift6 ("String(" (e 1) ")")
-                python ( "str(" (e 1) ")" )
+                ; str() writes a whole double as "2.0"; every other target (and
+                ; JavaScript) writes "2". A finite whole value below 2^53 prints
+                ; as the integer; -0.0 prints "0" as in JavaScript.
+                python ( "r_double_to_string(" (e 1) ")"
+                (polyfill "after_imports" "
+def r_double_to_string(v):
+    if v == v and v not in (float('inf'), float('-inf')) and v == int(v) and -9007199254740992.0 < v < 9007199254740992.0:
+        return str(int(v))
+    return str(v)
+")
+                )
                 rust ( (e 1) ".to_string()" )
                 ; "R" is the round-trip format -- the shortest text that reads
                 ; back as the same double, which is what every other target

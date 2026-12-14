@@ -57086,7 +57086,17 @@ class RangerPythonClassWriter  extends RangerGenericClassWriter {
   WriteScalarValue (node, ctx, wr) {
     switch (node.value_type ) { 
       case 2 : 
-        wr.out("" + node.double_value, false);
+        let dd_str = "" + node.double_value;
+        if ( node.double_value == 0.0 ) {
+          if ( 1.0 / node.double_value < 0.0 ) {
+            dd_str = "-0";
+          }
+        }
+        if ( this.doubleNeedsPointZero(dd_str) ) {
+          wr.out(dd_str + ".0", false);
+        } else {
+          wr.out(dd_str, false);
+        }
         break;
       case 4 : 
         const s = this.EncodeString(node, ctx, wr);

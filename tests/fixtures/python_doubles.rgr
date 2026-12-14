@@ -1,0 +1,16 @@
+; Double literals stay doubles on Python, so a negative zero survives and
+; to_string of a whole double prints like the other targets.
+fn negZero:double () {
+    def z:double 0.0
+    return (z * (0.0 - 1.0))
+}
+fn main:void () {
+    def one:double 1.0
+    def two:double 2.0
+    def half:double 0.5
+    print (to_string (one / (negZero())))
+    print (to_string two)
+    print (to_string half)
+    print (to_string (two * 3.0))
+    print (to_string (negZero()))
+}

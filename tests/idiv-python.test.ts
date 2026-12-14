@@ -35,4 +35,17 @@ describe("idiv truncates toward zero", () => {
     const out = execFileSync("python3", [file], { encoding: "utf8" });
     expect(out).toBe(EXPECTED);
   });
+
+  it.skipIf(!hasPython())("python doubles: literals, negative zero and to_string agree with es6", () => {
+    const fx = "tests/fixtures/python_doubles.rgr";
+    const js = compileRangerWithFlags(fx, "es6", OUT);
+    expect(js.success, js.error || js.output).toBe(true);
+    const py = compileRangerWithFlags(fx, "python", OUT);
+    expect(py.success, py.error || py.output).toBe(true);
+    const want = execFileSync(process.execPath, [path.join(OUT, "python_doubles.js")], { encoding: "utf8" });
+    expect(want).toBe("-Infinity\n2\n0.5\n6\n0\n");
+    const got = execFileSync("python3", [path.join(OUT, "python_doubles.py")], { encoding: "utf8" });
+    // Python spells infinity "-inf"; the rest must match es6 exactly.
+    expect(got).toBe("-inf\n2\n0.5\n6\n0\n");
+  });
 });
