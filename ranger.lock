@@ -9,9 +9,9 @@
     },
     "componentengine": {
       "git": "https://github.com/terotests/componentengine.git",
-      "rev": "32435100570ed4b8d08d94f8392c4c9f63bc5e45",
+      "rev": "814c4ed95ee8c2f07d9866ed04244cf56300abe1",
       "subdir": "engine",
-      "sha256": "4b90dd8c3c8ac44c48bf1bbf00374fc2fa3725c9b562cd4275d1f2927f3a4b4d"
+      "sha256": "d71b562e86e8c18c414840ce5d088ed87f6260225cf134a1ac59c40b7a5c7def"
     },
     "cer": {
       "git": "https://github.com/terotests/componentengine.git",
