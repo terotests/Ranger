@@ -1,0 +1,21 @@
+; Every way a double becomes text -- to_string, double2str and `+` with a
+; string on either side -- prints the same on every target: JavaScript's
+; spelling for Infinity, -Infinity and NaN, a whole value without ".0",
+; and a -0.0 literal keeps its sign.
+fn main:void () {
+    def zero:double 0.0
+    def one:double 1.0
+    def m:double -1.0
+    def nz:double -0.0
+    def three:double 3.0
+    print (to_string (one / zero))
+    print (to_string (m / zero))
+    print (to_string (zero / zero))
+    print (to_string (one / nz))
+    print (to_string three)
+    print (to_string 2.5)
+    print (double2str three)
+    print ("a " + (one / zero))
+    print ((m / zero) + " b")
+    print ("c " + (zero / zero) + " " + three + " " + 2.5)
+}

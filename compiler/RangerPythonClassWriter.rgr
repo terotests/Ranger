@@ -189,12 +189,7 @@ class RangerPythonClassWriter {
         ; `z * -1.0` is still int arithmetic for a while, and -0.0 written as
         ; `0` lost its sign, so 1/-0 answered +inf. The `.0` keeps the literal
         ; a float, and a negative zero is written with its sign.
-        def dd_str:string ("" + node.double_value)
-        if (node.double_value == 0.0) {
-          if ((1.0 / node.double_value) < 0.0) {
-            dd_str = "-0"
-          }
-        }
+        def dd_str:string (this.doubleText(node.double_value))
         if (this.doubleNeedsPointZero(dd_str)) {
           wr.out((dd_str + ".0") false)
         } {

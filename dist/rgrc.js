@@ -4785,145 +4785,145 @@ class CodeNode  {
     matched_type: "",
   }; }
   get row () { const x = this.__x; return x === undefined ? 0 : x.row; }
-  set row (v) { let x = this.__x; if (x === undefined) { if (v === 0) { return; } x = this.__x = this.__xNew(); } x.row = v; }
+  set row (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, 0)) { return; } x = this.__x = this.__xNew(); } x.row = v; }
   get disabled_node () { const x = this.__x; return x === undefined ? false : x.disabled_node; }
-  set disabled_node (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.disabled_node = v; }
+  set disabled_node (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.disabled_node = v; }
   get is_array_literal () { const x = this.__x; return x === undefined ? false : x.is_array_literal; }
-  set is_array_literal (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.is_array_literal = v; }
+  set is_array_literal (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.is_array_literal = v; }
   get is_system_class () { const x = this.__x; return x === undefined ? false : x.is_system_class; }
-  set is_system_class (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.is_system_class = v; }
+  set is_system_class (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.is_system_class = v; }
   get is_direct_method_call () { const x = this.__x; return x === undefined ? false : x.is_direct_method_call; }
-  set is_direct_method_call (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.is_direct_method_call = v; }
+  set is_direct_method_call (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.is_direct_method_call = v; }
   get mutable_def () { const x = this.__x; return x === undefined ? false : x.mutable_def; }
-  set mutable_def (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.mutable_def = v; }
+  set mutable_def (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.mutable_def = v; }
   get is_block_node () { const x = this.__x; return x === undefined ? false : x.is_block_node; }
-  set is_block_node (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.is_block_node = v; }
+  set is_block_node (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.is_block_node = v; }
   get infix_operator () { const x = this.__x; return x === undefined ? false : x.infix_operator; }
-  set infix_operator (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.infix_operator = v; }
+  set infix_operator (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.infix_operator = v; }
   get infix_node () { const x = this.__x; return x === undefined ? undefined : x.infix_node; }
-  set infix_node (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.infix_node = v; }
+  set infix_node (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.infix_node = v; }
   get infix_subnode () { const x = this.__x; return x === undefined ? false : x.infix_subnode; }
-  set infix_subnode (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.infix_subnode = v; }
+  set infix_subnode (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.infix_subnode = v; }
   get has_lambda () { const x = this.__x; return x === undefined ? false : x.has_lambda; }
-  set has_lambda (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.has_lambda = v; }
+  set has_lambda (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.has_lambda = v; }
   get has_lambda_call () { const x = this.__x; return x === undefined ? false : x.has_lambda_call; }
-  set has_lambda_call (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.has_lambda_call = v; }
+  set has_lambda_call (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.has_lambda_call = v; }
   get has_call () { const x = this.__x; return x === undefined ? false : x.has_call; }
-  set has_call (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.has_call = v; }
+  set has_call (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.has_call = v; }
   get is_call_args () { const x = this.__x; return x === undefined ? false : x.is_call_args; }
-  set is_call_args (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.is_call_args = v; }
+  set is_call_args (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.is_call_args = v; }
   get rust_needs_preevaluate () { const x = this.__x; return x === undefined ? false : x.rust_needs_preevaluate; }
-  set rust_needs_preevaluate (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.rust_needs_preevaluate = v; }
+  set rust_needs_preevaluate (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.rust_needs_preevaluate = v; }
   get rust_preevaluated_args () { const x = this.__x; return x === undefined ? undefined : x.rust_preevaluated_args; }
-  set rust_preevaluated_args (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.rust_preevaluated_args = v; }
+  set rust_preevaluated_args (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.rust_preevaluated_args = v; }
   get rust_use_tmpvar () { const x = this.__x; return x === undefined ? "" : x.rust_use_tmpvar; }
-  set rust_use_tmpvar (v) { let x = this.__x; if (x === undefined) { if (v === "") { return; } x = this.__x = this.__xNew(); } x.rust_use_tmpvar = v; }
+  set rust_use_tmpvar (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, "")) { return; } x = this.__x = this.__xNew(); } x.rust_use_tmpvar = v; }
   get rust_is_tail_return () { const x = this.__x; return x === undefined ? false : x.rust_is_tail_return; }
-  set rust_is_tail_return (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.rust_is_tail_return = v; }
+  set rust_is_tail_return (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.rust_is_tail_return = v; }
   get rg_moved_here () { const x = this.__x; return x === undefined ? false : x.rg_moved_here; }
-  set rg_moved_here (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.rg_moved_here = v; }
+  set rg_moved_here (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.rg_moved_here = v; }
   get rg_init_fold () { const x = this.__x; return x === undefined ? false : x.rg_init_fold; }
-  set rg_init_fold (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.rg_init_fold = v; }
+  set rg_init_fold (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.rg_init_fold = v; }
   get rg_init_fields () { const x = this.__x; return x === undefined ? undefined : x.rg_init_fields; }
-  set rg_init_fields (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.rg_init_fields = v; }
+  set rg_init_fields (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.rg_init_fields = v; }
   get rg_init_values () { const x = this.__x; return x === undefined ? undefined : x.rg_init_values; }
-  set rg_init_values (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.rg_init_values = v; }
+  set rg_init_values (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.rg_init_values = v; }
   get rg_init_stmts () { const x = this.__x; return x === undefined ? undefined : x.rg_init_stmts; }
-  set rg_init_stmts (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.rg_init_stmts = v; }
+  set rg_init_stmts (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.rg_init_stmts = v; }
   get rg_init_covers_all () { const x = this.__x; return x === undefined ? false : x.rg_init_covers_all; }
-  set rg_init_covers_all (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.rg_init_covers_all = v; }
+  set rg_init_covers_all (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.rg_init_covers_all = v; }
   get rg_init_folded () { const x = this.__x; return x === undefined ? false : x.rg_init_folded; }
-  set rg_init_folded (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.rg_init_folded = v; }
+  set rg_init_folded (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.rg_init_folded = v; }
   get operator_pred () { const x = this.__x; return x === undefined ? 0 : x.operator_pred; }
-  set operator_pred (v) { let x = this.__x; if (x === undefined) { if (v === 0) { return; } x = this.__x = this.__xNew(); } x.operator_pred = v; }
+  set operator_pred (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, 0)) { return; } x = this.__x = this.__xNew(); } x.operator_pred = v; }
   get to_the_right () { const x = this.__x; return x === undefined ? false : x.to_the_right; }
-  set to_the_right (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.to_the_right = v; }
+  set to_the_right (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.to_the_right = v; }
   get right_node () { const x = this.__x; return x === undefined ? undefined : x.right_node; }
-  set right_node (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.right_node = v; }
+  set right_node (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.right_node = v; }
   get type_type () { const x = this.__x; return x === undefined ? "" : x.type_type; }
-  set type_type (v) { let x = this.__x; if (x === undefined) { if (v === "") { return; } x = this.__x = this.__xNew(); } x.type_type = v; }
+  set type_type (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, "")) { return; } x = this.__x = this.__xNew(); } x.type_type = v; }
   get type_name () { const x = this.__x; return x === undefined ? "" : x.type_name; }
-  set type_name (v) { let x = this.__x; if (x === undefined) { if (v === "") { return; } x = this.__x = this.__xNew(); } x.type_name = v; }
+  set type_name (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, "")) { return; } x = this.__x = this.__xNew(); } x.type_name = v; }
   get key_type () { const x = this.__x; return x === undefined ? "" : x.key_type; }
-  set key_type (v) { let x = this.__x; if (x === undefined) { if (v === "") { return; } x = this.__x = this.__xNew(); } x.key_type = v; }
+  set key_type (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, "")) { return; } x = this.__x = this.__xNew(); } x.key_type = v; }
   get array_type () { const x = this.__x; return x === undefined ? "" : x.array_type; }
-  set array_type (v) { let x = this.__x; if (x === undefined) { if (v === "") { return; } x = this.__x = this.__xNew(); } x.array_type = v; }
+  set array_type (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, "")) { return; } x = this.__x = this.__xNew(); } x.array_type = v; }
   get has_vref_annotation () { const x = this.__x; return x === undefined ? false : x.has_vref_annotation; }
-  set has_vref_annotation (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.has_vref_annotation = v; }
+  set has_vref_annotation (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.has_vref_annotation = v; }
   get vref_annotation () { const x = this.__x; return x === undefined ? undefined : x.vref_annotation; }
-  set vref_annotation (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.vref_annotation = v; }
+  set vref_annotation (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.vref_annotation = v; }
   get has_type_annotation () { const x = this.__x; return x === undefined ? false : x.has_type_annotation; }
-  set has_type_annotation (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.has_type_annotation = v; }
+  set has_type_annotation (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.has_type_annotation = v; }
   get type_annotation () { const x = this.__x; return x === undefined ? undefined : x.type_annotation; }
-  set type_annotation (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.type_annotation = v; }
+  set type_annotation (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.type_annotation = v; }
   get ref_type () { const x = this.__x; return x === undefined ? 0 : x.ref_type; }
-  set ref_type (v) { let x = this.__x; if (x === undefined) { if (v === 0) { return; } x = this.__x = this.__xNew(); } x.ref_type = v; }
+  set ref_type (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, 0)) { return; } x = this.__x = this.__xNew(); } x.ref_type = v; }
   get double_value () { const x = this.__x; return x === undefined ? 0.0 : x.double_value; }
-  set double_value (v) { let x = this.__x; if (x === undefined) { if (v === 0.0) { return; } x = this.__x = this.__xNew(); } x.double_value = v; }
+  set double_value (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, 0.0)) { return; } x = this.__x = this.__xNew(); } x.double_value = v; }
   get boolean_value () { const x = this.__x; return x === undefined ? false : x.boolean_value; }
-  set boolean_value (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.boolean_value = v; }
+  set boolean_value (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.boolean_value = v; }
   get expression_value () { const x = this.__x; return x === undefined ? undefined : x.expression_value; }
-  set expression_value (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.expression_value = v; }
+  set expression_value (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.expression_value = v; }
   get prop_cnt () { const x = this.__x; return x === undefined ? 0 : x.prop_cnt; }
-  set prop_cnt (v) { let x = this.__x; if (x === undefined) { if (v === 0) { return; } x = this.__x = this.__xNew(); } x.prop_cnt = v; }
+  set prop_cnt (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, 0)) { return; } x = this.__x = this.__xNew(); } x.prop_cnt = v; }
   get appGUID () { const x = this.__x; return x === undefined ? "" : x.appGUID; }
-  set appGUID (v) { let x = this.__x; if (x === undefined) { if (v === "") { return; } x = this.__x = this.__xNew(); } x.appGUID = v; }
+  set appGUID (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, "")) { return; } x = this.__x = this.__xNew(); } x.appGUID = v; }
   get register_name () { const x = this.__x; return x === undefined ? "" : x.register_name; }
-  set register_name (v) { let x = this.__x; if (x === undefined) { if (v === "") { return; } x = this.__x = this.__xNew(); } x.register_name = v; }
+  set register_name (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, "")) { return; } x = this.__x = this.__xNew(); } x.register_name = v; }
   get definedTypeClass () { const x = this.__x; return x === undefined ? undefined : x.definedTypeClass; }
-  set definedTypeClass (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.definedTypeClass = v; }
+  set definedTypeClass (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.definedTypeClass = v; }
   get lambda_ctx () { const x = this.__x; return x === undefined ? undefined : x.lambda_ctx; }
-  set lambda_ctx (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.lambda_ctx = v; }
+  set lambda_ctx (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.lambda_ctx = v; }
   get eval_key_type () { const x = this.__x; return x === undefined ? "" : x.eval_key_type; }
-  set eval_key_type (v) { let x = this.__x; if (x === undefined) { if (v === "") { return; } x = this.__x = this.__xNew(); } x.eval_key_type = v; }
+  set eval_key_type (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, "")) { return; } x = this.__x = this.__xNew(); } x.eval_key_type = v; }
   get eval_array_type () { const x = this.__x; return x === undefined ? "" : x.eval_array_type; }
-  set eval_array_type (v) { let x = this.__x; if (x === undefined) { if (v === "") { return; } x = this.__x = this.__xNew(); } x.eval_array_type = v; }
+  set eval_array_type (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, "")) { return; } x = this.__x = this.__xNew(); } x.eval_array_type = v; }
   get eval_function () { const x = this.__x; return x === undefined ? undefined : x.eval_function; }
-  set eval_function (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.eval_function = v; }
+  set eval_function (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.eval_function = v; }
   get ref_change_done () { const x = this.__x; return x === undefined ? false : x.ref_change_done; }
-  set ref_change_done (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.ref_change_done = v; }
+  set ref_change_done (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.ref_change_done = v; }
   get eval_type_node () { const x = this.__x; return x === undefined ? undefined : x.eval_type_node; }
-  set eval_type_node (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.eval_type_node = v; }
+  set eval_type_node (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.eval_type_node = v; }
   get didReturnAtIndex () { const x = this.__x; return x === undefined ? -1 : x.didReturnAtIndex; }
-  set didReturnAtIndex (v) { let x = this.__x; if (x === undefined) { if (v === -1) { return; } x = this.__x = this.__xNew(); } x.didReturnAtIndex = v; }
+  set didReturnAtIndex (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, -1)) { return; } x = this.__x = this.__xNew(); } x.didReturnAtIndex = v; }
   get hasVarDef () { const x = this.__x; return x === undefined ? false : x.hasVarDef; }
-  set hasVarDef (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.hasVarDef = v; }
+  set hasVarDef (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.hasVarDef = v; }
   get hasClassDescription () { const x = this.__x; return x === undefined ? false : x.hasClassDescription; }
-  set hasClassDescription (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.hasClassDescription = v; }
+  set hasClassDescription (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.hasClassDescription = v; }
   get hasNewOper () { const x = this.__x; return x === undefined ? false : x.hasNewOper; }
-  set hasNewOper (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.hasNewOper = v; }
+  set hasNewOper (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.hasNewOper = v; }
   get clDesc () { const x = this.__x; return x === undefined ? undefined : x.clDesc; }
-  set clDesc (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.clDesc = v; }
+  set clDesc (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.clDesc = v; }
   get hasFnCall () { const x = this.__x; return x === undefined ? false : x.hasFnCall; }
-  set hasFnCall (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.hasFnCall = v; }
+  set hasFnCall (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.hasFnCall = v; }
   get fnDesc () { const x = this.__x; return x === undefined ? undefined : x.fnDesc; }
-  set fnDesc (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.fnDesc = v; }
+  set fnDesc (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.fnDesc = v; }
   get lambdaFnDesc () { const x = this.__x; return x === undefined ? undefined : x.lambdaFnDesc; }
-  set lambdaFnDesc (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.lambdaFnDesc = v; }
+  set lambdaFnDesc (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.lambdaFnDesc = v; }
   get has_doc_tail () { const x = this.__x; return x === undefined ? false : x.has_doc_tail; }
-  set has_doc_tail (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.has_doc_tail = v; }
+  set has_doc_tail (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.has_doc_tail = v; }
   get docNode () { const x = this.__x; return x === undefined ? undefined : x.docNode; }
-  set docNode (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.docNode = v; }
+  set docNode (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.docNode = v; }
   get evalCtx () { const x = this.__x; return x === undefined ? undefined : x.evalCtx; }
-  set evalCtx (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.evalCtx = v; }
+  set evalCtx (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.evalCtx = v; }
   get evalState () { const x = this.__x; return x === undefined ? undefined : x.evalState; }
-  set evalState (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.evalState = v; }
+  set evalState (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.evalState = v; }
   get is_part_of_chain () { const x = this.__x; return x === undefined ? false : x.is_part_of_chain; }
-  set is_part_of_chain (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.is_part_of_chain = v; }
+  set is_part_of_chain (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.is_part_of_chain = v; }
   get is_paren_member () { const x = this.__x; return x === undefined ? false : x.is_paren_member; }
-  set is_paren_member (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.is_paren_member = v; }
+  set is_paren_member (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.is_paren_member = v; }
   get methodChain () { const x = this.__x; return x === undefined ? undefined : x.methodChain; }
-  set methodChain (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.methodChain = v; }
+  set methodChain (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.methodChain = v; }
   get chainTarget () { const x = this.__x; return x === undefined ? undefined : x.chainTarget; }
-  set chainTarget (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.chainTarget = v; }
+  set chainTarget (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.chainTarget = v; }
   get register_set () { const x = this.__x; return x === undefined ? false : x.register_set; }
-  set register_set (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.register_set = v; }
+  set register_set (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.register_set = v; }
   get reg_compiled_name () { const x = this.__x; return x === undefined ? "" : x.reg_compiled_name; }
-  set reg_compiled_name (v) { let x = this.__x; if (x === undefined) { if (v === "") { return; } x = this.__x = this.__xNew(); } x.reg_compiled_name = v; }
+  set reg_compiled_name (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, "")) { return; } x = this.__x = this.__xNew(); } x.reg_compiled_name = v; }
   get tag () { const x = this.__x; return x === undefined ? "" : x.tag; }
-  set tag (v) { let x = this.__x; if (x === undefined) { if (v === "") { return; } x = this.__x = this.__xNew(); } x.tag = v; }
+  set tag (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, "")) { return; } x = this.__x = this.__xNew(); } x.tag = v; }
   get matched_type () { const x = this.__x; return x === undefined ? "" : x.matched_type; }
-  set matched_type (v) { let x = this.__x; if (x === undefined) { if (v === "") { return; } x = this.__x = this.__xNew(); } x.matched_type = v; }
+  set matched_type (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, "")) { return; } x = this.__x = this.__xNew(); } x.matched_type = v; }
   IsOptional () {
     const node = this;
     if ( node.hasFlag("optional") ) {
@@ -7092,55 +7092,55 @@ class RangerAppWriterContext  {
     rust_path_names_ready: false,
   }; }
   get langOperators () { const x = this.__x; return x === undefined ? undefined : x.langOperators; }
-  set langOperators (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.langOperators = v; }
+  set langOperators (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.langOperators = v; }
   get stdCommands () { const x = this.__x; return x === undefined ? undefined : x.stdCommands; }
-  set stdCommands (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.stdCommands = v; }
+  set stdCommands (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.stdCommands = v; }
   get operators () { const x = this.__x; return x === undefined ? undefined : x.operators; }
-  set operators (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.operators = v; }
+  set operators (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.operators = v; }
   get reservedWords () { const x = this.__x; return x === undefined ? undefined : x.reservedWords; }
-  set reservedWords (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.reservedWords = v; }
+  set reservedWords (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.reservedWords = v; }
   get intRootCounter () { const x = this.__x; return x === undefined ? 1 : x.intRootCounter; }
-  set intRootCounter (v) { let x = this.__x; if (x === undefined) { if (v === 1) { return; } x = this.__x = this.__xNew(); } x.intRootCounter = v; }
+  set intRootCounter (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, 1)) { return; } x = this.__x = this.__xNew(); } x.intRootCounter = v; }
   get macro_expansion_depth () { const x = this.__x; return x === undefined ? 0 : x.macro_expansion_depth; }
-  set macro_expansion_depth (v) { let x = this.__x; if (x === undefined) { if (v === 0) { return; } x = this.__x = this.__xNew(); } x.macro_expansion_depth = v; }
+  set macro_expansion_depth (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, 0)) { return; } x = this.__x = this.__xNew(); } x.macro_expansion_depth = v; }
   get rust_extern_current () { const x = this.__x; return x === undefined ? "" : x.rust_extern_current; }
-  set rust_extern_current (v) { let x = this.__x; if (x === undefined) { if (v === "") { return; } x = this.__x = this.__xNew(); } x.rust_extern_current = v; }
+  set rust_extern_current (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, "")) { return; } x = this.__x = this.__xNew(); } x.rust_extern_current = v; }
   get fileSystem () { const x = this.__x; return x === undefined ? undefined : x.fileSystem; }
-  set fileSystem (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.fileSystem = v; }
+  set fileSystem (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.fileSystem = v; }
   get in_main () { const x = this.__x; return x === undefined ? false : x.in_main; }
-  set in_main (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.in_main = v; }
+  set in_main (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.in_main = v; }
   get is_block () { const x = this.__x; return x === undefined ? false : x.is_block; }
-  set is_block (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.is_block = v; }
+  set is_block (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.is_block = v; }
   get is_capturing () { const x = this.__x; return x === undefined ? false : x.is_capturing; }
-  set is_capturing (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.is_capturing = v; }
+  set is_capturing (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.is_capturing = v; }
   get is_catch_block () { const x = this.__x; return x === undefined ? false : x.is_catch_block; }
-  set is_catch_block (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.is_catch_block = v; }
+  set is_catch_block (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.is_catch_block = v; }
   get is_try_block () { const x = this.__x; return x === undefined ? false : x.is_try_block; }
-  set is_try_block (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.is_try_block = v; }
+  set is_try_block (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.is_try_block = v; }
   get has_block_exited () { const x = this.__x; return x === undefined ? false : x.has_block_exited; }
-  set has_block_exited (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.has_block_exited = v; }
+  set has_block_exited (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.has_block_exited = v; }
   get in_expression () { const x = this.__x; return x === undefined ? false : x.in_expression; }
-  set in_expression (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.in_expression = v; }
+  set in_expression (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.in_expression = v; }
   get currentClassName () { const x = this.__x; return x === undefined ? undefined : x.currentClassName; }
-  set currentClassName (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.currentClassName = v; }
+  set currentClassName (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.currentClassName = v; }
   get langFilePath () { const x = this.__x; return x === undefined ? "" : x.langFilePath; }
-  set langFilePath (v) { let x = this.__x; if (x === undefined) { if (v === "") { return; } x = this.__x = this.__xNew(); } x.langFilePath = v; }
+  set langFilePath (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, "")) { return; } x = this.__x = this.__xNew(); } x.langFilePath = v; }
   get libraryPathsBase () { const x = this.__x; return x === undefined ? 0 : x.libraryPathsBase; }
-  set libraryPathsBase (v) { let x = this.__x; if (x === undefined) { if (v === 0) { return; } x = this.__x = this.__xNew(); } x.libraryPathsBase = v; }
+  set libraryPathsBase (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, 0)) { return; } x = this.__x = this.__xNew(); } x.libraryPathsBase = v; }
   get counters () { const x = this.__x; return x === undefined ? undefined : x.counters; }
-  set counters (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.counters = v; }
+  set counters (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.counters = v; }
   get parser () { const x = this.__x; return x === undefined ? undefined : x.parser; }
-  set parser (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.parser = v; }
+  set parser (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.parser = v; }
   get compiler () { const x = this.__x; return x === undefined ? undefined : x.compiler; }
-  set compiler (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.compiler = v; }
+  set compiler (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.compiler = v; }
   get operatorFunction () { const x = this.__x; return x === undefined ? undefined : x.operatorFunction; }
-  set operatorFunction (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.operatorFunction = v; }
+  set operatorFunction (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.operatorFunction = v; }
   get env () { const x = this.__x; return x === undefined ? undefined : x.env; }
-  set env (v) { let x = this.__x; if (x === undefined) { if (v === undefined) { return; } x = this.__x = this.__xNew(); } x.env = v; }
+  set env (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.env = v; }
   get rust_temp_counter () { const x = this.__x; return x === undefined ? 0 : x.rust_temp_counter; }
-  set rust_temp_counter (v) { let x = this.__x; if (x === undefined) { if (v === 0) { return; } x = this.__x = this.__xNew(); } x.rust_temp_counter = v; }
+  set rust_temp_counter (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, 0)) { return; } x = this.__x = this.__xNew(); } x.rust_temp_counter = v; }
   get rust_path_names_ready () { const x = this.__x; return x === undefined ? false : x.rust_path_names_ready; }
-  set rust_path_names_ready (v) { let x = this.__x; if (x === undefined) { if (v === false) { return; } x = this.__x = this.__xNew(); } x.rust_path_names_ready = v; }
+  set rust_path_names_ready (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.rust_path_names_ready = v; }
   rustMarkMoved (varName) {
     this.rust_moved_vars[varName] = true;
   };
@@ -26709,6 +26709,14 @@ class RangerGenericClassWriter  {
       }
     }
   };
+  doubleText (v) {
+    if ( v == 0.0 ) {
+      if ( 1.0 / v < 0.0 ) {
+        return "-0";
+      }
+    }
+    return "" + v;
+  };
   doubleNeedsPointZero (dd_str) {
     if ( dd_str.length == 0 ) {
       return false;
@@ -26734,7 +26742,7 @@ class RangerGenericClassWriter  {
   WriteScalarValue (node, ctx, wr) {
     switch (node.value_type ) { 
       case 2 : 
-        const dd_str = "" + node.double_value;
+        const dd_str = this.doubleText(node.double_value);
         if ( this.doubleNeedsPointZero(dd_str) ) {
           wr.outMapped(dd_str + ".0", node, false, "");
         } else {
@@ -32304,7 +32312,7 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
   WriteScalarValue (node, ctx, wr) {
     switch (node.value_type ) { 
       case 2 : 
-        let ds = "" + node.double_value;
+        let ds = this.doubleText(node.double_value);
         if ( ((ds.indexOf(".") < 0 && ds.indexOf("e") < 0) && ds.indexOf("n") < 0) && ds.indexOf("N") < 0 ) {
           ds = ds + ".0";
         }
@@ -36093,7 +36101,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
   WriteScalarValue (node, ctx, wr) {
     switch (node.value_type ) { 
       case 2 : 
-        wr.out(("" + node.double_value) + "_f64", false);
+        wr.out(this.doubleText(node.double_value) + "_f64", false);
         break;
       case 4 : 
         const s = this.EncodeString(node, ctx, wr);
@@ -43103,7 +43111,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
       const sfc = o.getFirst();
       if ( sfc.vref == "to_string" ) {
         const sarg = this.rustUnwrapParens(o.getSecond());
-        if ( ((sarg.eval_type == 3 || sarg.eval_type == 2) || sarg.eval_type == 5) || sarg.eval_type == 4 ) {
+        if ( (sarg.eval_type == 3 || sarg.eval_type == 5) || sarg.eval_type == 4 ) {
           return sarg;
         }
       }
@@ -43137,7 +43145,14 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
           }
         }
         wr.in_format_args = ooSfc;
+        const ooDbl = ooR.eval_type == 2 && ooSfc == false;
+        if ( ooDbl ) {
+          wr.out("{ let rv: f64 = ", false);
+        }
         this.WalkNode(oo, ctx, wr);
+        if ( ooDbl ) {
+          wr.out("; if rv.is_nan() { \"NaN\".to_string() } else if rv.is_infinite() { if rv > 0.0 { \"Infinity\".to_string() } else { \"-Infinity\".to_string() } } else { rv.to_string() } }", false);
+        }
         wr.in_format_args = false;
         wr.suppress_expr_parens = false;
         ctx.unsetInExpr();
@@ -48780,7 +48795,7 @@ class RangerKotlinClassWriter  extends RangerGenericClassWriter {
   WriteScalarValue (node, ctx, wr) {
     switch (node.value_type ) { 
       case 2 : 
-        const dd_str = "" + node.double_value;
+        const dd_str = this.doubleText(node.double_value);
         if ( this.doubleNeedsPointZero(dd_str) ) {
           wr.out(dd_str + ".0", false);
         } else {
@@ -50159,7 +50174,7 @@ class RangerDartClassWriter  extends RangerGenericClassWriter {
   WriteScalarValue (node, ctx, wr) {
     switch (node.value_type ) { 
       case 2 : 
-        const dd_str = "" + node.double_value;
+        const dd_str = this.doubleText(node.double_value);
         if ( this.doubleNeedsPointZero(dd_str) ) {
           wr.out(dd_str + ".0", false);
         } else {
@@ -53423,11 +53438,16 @@ class RangerGolangClassWriter  extends RangerGenericClassWriter {
   WriteScalarValue (node, ctx, wr) {
     switch (node.value_type ) { 
       case 2 : 
-        const dd_str = "" + node.double_value;
-        if ( this.doubleNeedsPointZero(dd_str) ) {
-          wr.out(dd_str + ".0", false);
+        const dd_str = this.doubleText(node.double_value);
+        if ( dd_str == "-0" ) {
+          wr.addImport("math");
+          wr.out("math.Copysign(0, -1)", false);
         } else {
-          wr.out(dd_str, false);
+          if ( this.doubleNeedsPointZero(dd_str) ) {
+            wr.out(dd_str + ".0", false);
+          } else {
+            wr.out(dd_str, false);
+          }
         }
         break;
       case 4 : 
@@ -56157,7 +56177,12 @@ class RangerPHPClassWriter  extends RangerGenericClassWriter {
   WriteScalarValue (node, ctx, wr) {
     switch (node.value_type ) { 
       case 2 : 
-        wr.out("" + node.double_value, false);
+        const dd_str = this.doubleText(node.double_value);
+        if ( this.doubleNeedsPointZero(dd_str) ) {
+          wr.out(dd_str + ".0", false);
+        } else {
+          wr.out(dd_str, false);
+        }
         break;
       case 4 : 
         const s = this.EncodeString(node, ctx, wr);
@@ -57086,12 +57111,7 @@ class RangerPythonClassWriter  extends RangerGenericClassWriter {
   WriteScalarValue (node, ctx, wr) {
     switch (node.value_type ) { 
       case 2 : 
-        let dd_str = "" + node.double_value;
-        if ( node.double_value == 0.0 ) {
-          if ( 1.0 / node.double_value < 0.0 ) {
-            dd_str = "-0";
-          }
-        }
+        const dd_str = this.doubleText(node.double_value);
         if ( this.doubleNeedsPointZero(dd_str) ) {
           wr.out(dd_str + ".0", false);
         } else {
@@ -59667,9 +59687,9 @@ class RangerJavaScriptClassWriter  extends RangerGenericClassWriter {
           const a5 = a4 + rn2;
           wr.out(a5 + "; }", true);
           const b1 = "set " + rn2;
-          const b2 = b1 + " (v) { let x = this.__x; if (x === undefined) { if (v === ";
+          const b2 = b1 + " (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, ";
           const b2b = b2 + rdef2;
-          const b2c = b2b + ") { return; } x = this.__x = this.__xNew(); } x.";
+          const b2c = b2b + ")) { return; } x = this.__x = this.__xNew(); } x.";
           const b3 = b2c + rn2;
           wr.out(b3 + " = v; }", true);
         }

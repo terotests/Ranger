@@ -389,7 +389,7 @@ class RangerRustClassWriter {
   fn WriteScalarValue (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
     switch node.value_type {
       case RangerNodeType.Double {
-        wr.out((("" + node.double_value) + "_f64") false)
+        wr.out(((this.doubleText(node.double_value)) + "_f64") false)
       }
       case RangerNodeType.String {
         def s:string (this.EncodeString(node ctx wr))

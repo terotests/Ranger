@@ -770,6 +770,16 @@ class RangerGenericClassWriter {
   ; for 2^52 -- `4503599627370496` was written where every other target wrote
   ; `4503599627370496.0`. The rendering already says whether it has a fraction;
   ; nothing needs to be converted to ask.
+  ; The text of a double literal. `"" + v` writes -0.0 as "0", so a source
+  ; `-0.0` lost its sign on every target (1 / -0.0 answered +Infinity).
+  fn doubleText:string (v:double) {
+    if (v == 0.0) {
+      if ((1.0 / v) < 0.0) {
+        return "-0"
+      }
+    }
+    return ("" + v)
+  }
   fn doubleNeedsPointZero:boolean (dd_str:string) {
     if ((strlen dd_str) == 0) {
       return false
@@ -797,7 +807,7 @@ class RangerGenericClassWriter {
   fn WriteScalarValue:void (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
     switch node.value_type {
       case RangerNodeType.Double {
-        def dd_str ("" + node.double_value)
+        def dd_str (this.doubleText(node.double_value))
         if( this.doubleNeedsPointZero(dd_str) ) {
           wr.outMapped((dd_str + ".0") node false "")
         } {

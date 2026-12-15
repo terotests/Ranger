@@ -206,11 +206,17 @@ class RangerGolangClassWriter {
         ; the value, never a source slice: getParsedString reads the file by
         ; the node's recorded position, and a macro-shifted position slices
         ; unrelated bytes into the output
-        def dd_str ("" + node.double_value)
-        if (this.doubleNeedsPointZero(dd_str)) {
-          wr.out((dd_str + ".0") false)
+        def dd_str (this.doubleText(node.double_value))
+        if (dd_str == "-0") {
+          ; a Go constant is exact and has no negative zero: `-0.0` is 0
+          wr.addImport("math")
+          wr.out("math.Copysign(0, -1)" false)
         } {
-          wr.out(dd_str false)
+          if (this.doubleNeedsPointZero(dd_str)) {
+            wr.out((dd_str + ".0") false)
+          } {
+            wr.out(dd_str false)
+          }
         }
       }
       case RangerNodeType.String {

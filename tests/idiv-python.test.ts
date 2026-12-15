@@ -45,7 +45,6 @@ describe("idiv truncates toward zero", () => {
     const want = execFileSync(process.execPath, [path.join(OUT, "python_doubles.js")], { encoding: "utf8" });
     expect(want).toBe("-Infinity\n2\n0.5\n6\n0\n");
     const got = execFileSync("python3", [path.join(OUT, "python_doubles.py")], { encoding: "utf8" });
-    // Python spells infinity "-inf"; the rest must match es6 exactly.
-    expect(got).toBe("-inf\n2\n0.5\n6\n0\n");
+    expect(got).toBe(want);
   });
 });
