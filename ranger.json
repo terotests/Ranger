@@ -11,7 +11,7 @@
     },
     "componentengine": {
       "git": "https://github.com/terotests/componentengine.git",
-      "rev": "32435100570ed4b8d08d94f8392c4c9f63bc5e45",
+      "rev": "814c4ed95ee8c2f07d9866ed04244cf56300abe1",
       "subdir": "engine"
     },
     "cer": {
