@@ -104,7 +104,7 @@ class RangerKotlinClassWriter {
         ; or a macro-shifted position -- slices unrelated bytes into the
         ; output. `def value:double 0.0` in a CRLF file wrote `= lue`.
         ; The `.0` suffix is what makes the literal a Double rather than an Int.
-        def dd_str:string ("" + node.double_value)
+        def dd_str:string (this.doubleText(node.double_value))
         if (this.doubleNeedsPointZero(dd_str)) {
           wr.out((dd_str + ".0") false)
         } {

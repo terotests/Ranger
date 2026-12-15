@@ -189,7 +189,7 @@ class RangerCppClassWriter {
       case RangerNodeType.Double {
         ; a whole double (1152921504606847000) needs a point: as an integer
         ; literal it does not fit long and is a narrowing error in {...}
-        def ds:string ("" + node.double_value)
+        def ds:string (this.doubleText(node.double_value))
         if (((indexOf ds ".") < 0) && ((indexOf ds "e") < 0) && ((indexOf ds "n") < 0) && ((indexOf ds "N") < 0)) {
           ds = ds + ".0"
         }

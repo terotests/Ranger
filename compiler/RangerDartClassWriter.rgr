@@ -156,7 +156,7 @@ class RangerDartClassWriter {
         ; Prefer the numeric value over getParsedString(): CRLF source files
         ; shift character spans, and a raw slice then injects `\r` into the
         ; output (which rewinds the line and garbles every later double).
-        def dd_str:string ("" + node.double_value)
+        def dd_str:string (this.doubleText(node.double_value))
         if (this.doubleNeedsPointZero(dd_str)) {
           wr.out((dd_str + ".0") false)
         } {

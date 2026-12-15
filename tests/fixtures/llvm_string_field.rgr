@@ -1,0 +1,13 @@
+; A class with a string field. On a freestanding llvm target the constructor
+; used to call @ranger_strdup without declaring it.
+class Box {
+    def label:string "box"
+}
+
+class StringFieldDemo {
+    sfn run:int () {
+        def b (new Box)
+        b.label = "renamed"
+        return 1
+    }
+}

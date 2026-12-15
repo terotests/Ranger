@@ -182,6 +182,26 @@ describe("Ranger Compiler - LLVM / Low IR backend", () => {
     expect(ll).toContain("call i32 @Counter_get");
   });
 
+  it("freestanding: string fields do not call the undeclared ranger_strdup", () => {
+    // compileToLl runs the IR verifier, which rejected the constructors with
+    // "use of undefined value '@ranger_strdup'".
+    const ll = compileToLl(`${FIXTURES}/llvm_string_field.rgr`, ["-freestanding"]);
+    expect(ll).not.toContain("@ranger_strdup");
+    expect(ll).toContain("@StringFieldDemo_run");
+  });
+
+  it("freestanding: every called runtime function is declared", () => {
+    // compileToLl runs the IR verifier; before, it stopped at "use of
+    // undefined value '@strcmp'" (and '@ranger_str_cmp' under -wasmrc).
+    for (const flags of [["-freestanding"], ["-freestanding", "-wasmrc"]]) {
+      const ll = compileToLl(`${FIXTURES}/llvm_freestanding_strings.rgr`, flags);
+      expect(ll).toContain("@FreestandingStrings_run");
+    }
+    const plain = compileToLl(`${FIXTURES}/llvm_freestanding_strings.rgr`, ["-freestanding"]);
+    expect(plain).toMatch(/declare i32 @strcmp\(/);
+    expect(plain).toMatch(/declare i32 @sprintf\(i8\*, i8\*, \.\.\.\)/);
+  });
+
   it("compiles Lang array/map operators to LLVM IR with runtime helpers", () => {
     const ll = normalizeLl(
       compileToLl(`${FIXTURES}/llvm_array_map_lang.rgr`, ["-freestanding"])

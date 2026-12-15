@@ -4481,15 +4481,50 @@ inline bool rg_opt_bool(const std::optional<bool> & b) { return b.value(); }
         ; on every other one. See r_double_to_string below.
         +               cmdPlusOp:string             ( left:string right:double ) {
                 templates {
-                    go ( "strings.Join([]string{ " (e 1) ",strconv.FormatFloat(" (e 2) ",'f', -1, 64) }, \"\")" (imp "strings") (imp "strconv"))
+                    go ( (e 1) " + " "r_double_to_string(" (e 2) ")"
+(imp "strconv") (imp "math")
+(create_polyfill "
+func r_double_to_string(v float64) string {
+    if math.IsNaN(v) {
+        return \"NaN\"
+    }
+    if math.IsInf(v, 1) {
+        return \"Infinity\"
+    }
+    if math.IsInf(v, -1) {
+        return \"-Infinity\"
+    }
+    return strconv.FormatFloat(v, 'f', -1, 64)
+}
+") )
                     rust ( (custom _) )
-                    swift3 ( (e 1) " + String(" (e 2)")" )
-                    swift6 ( (e 1) " + String(" (e 2)")" )
+                    swift3 ( (e 1) " + " "r_double_to_string(" (e 2) ")"
+(create_polyfill "
+func r_double_to_string(_ v: Double) -> String {
+    if v.isNaN { return \"NaN\" }
+    if v.isInfinite { return v > 0 ? \"Infinity\" : \"-Infinity\" }
+    return String(v)
+}
+") )
+                    swift6 ( (e 1) " + " "r_double_to_string(" (e 2) ")"
+(create_polyfill "
+func r_double_to_string(_ v: Double) -> String {
+    if v.isNaN { return \"NaN\" }
+    if v.isInfinite { return v > 0 ? \"Infinity\" : \"-Infinity\" }
+    return String(v)
+}
+") )
                     kotlin ( (e 1) " + (" (e 2) ").toString()" )
                     dart ( (e 1) " + (" (e 2) ").toString()" )
-                    cpp ( (e 1 ) " + " "r_double_to_string(" (e 2) ")" (imp "<sstream>") (imp "<iomanip>") (imp "<string>") (imp "<cstdlib>")
+                    cpp ( (e 1) " + " "r_double_to_string(" (e 2) ")"
+(imp "<sstream>") (imp "<iomanip>") (imp "<string>") (imp "<cstdlib>")
 (create_polyfill "
 inline std::string r_double_to_string(double v) {
+    /* Non-finite values are spelled as JavaScript spells them, on every
+       target: iostream would write inf / -nan. */
+    if (v != v) { return \"NaN\"; }
+    if (v > 1.7976931348623157e308) { return \"Infinity\"; }
+    if (v < -1.7976931348623157e308) { return \"-Infinity\"; }
     for (int p = 1; p < 18; p++) {
         std::ostringstream s;
         s << std::setprecision(p) << v;
@@ -4506,8 +4541,34 @@ inline std::string r_double_to_string(double v) {
     return s.str();
 }
 ") )
-                    php ( (e 1) " . " (e 2) )
-                    python ( (e 1) " + str(" (e 2) ")" )
+                    php ( (e 1) " . " "r_double_to_string(" (e 2) ")"
+(create_polyfill '
+function r_double_to_string($v) {
+  if (is_nan($v)) { return "NaN"; }
+  if (is_infinite($v)) { return $v > 0 ? "Infinity" : "-Infinity"; }
+  return strval($v);
+}
+') )
+                    python ( (e 1) " + " "r_double_to_string(" (e 2) ")"
+(polyfill "after_imports" "
+def r_double_to_string(v):
+    if v != v:
+        return 'NaN'
+    if v in (float('inf'), float('-inf')):
+        return 'Infinity' if v > 0 else '-Infinity'
+    if v == v and v not in (float('inf'), float('-inf')) and v == int(v) and -9007199254740992.0 < v < 9007199254740992.0:
+        return str(int(v))
+    return str(v)
+") )
+                    java7 ( (e 1) " + " "r_double_to_string(" (e 2) ")"
+(create_polyfill "
+    static String r_double_to_string(double v) {
+        if (v == Math.rint(v) && Math.abs(v) < 9007199254740992.0) {
+            return String.valueOf((long) v);
+        }
+        return String.valueOf(v);
+    }
+") )
                     * ( (e 1) " + " (e 2) )
                 }
         }
@@ -4549,7 +4610,17 @@ inline std::string r_double_to_string(double v) {
                 rust ( (custom _) )
                 kotlin ( (e 1) " / " (e 2) )
                 dart ( "((" (e 1) ") ~/ (" (e 2) "))" )
-                python ( "((" (e 1) ") // (" (e 2) "))" )
+                ; Python's // rounds toward minus infinity; every other target
+                ; truncates toward zero, so (idiv -7 2) is -3 everywhere.
+                python ( "rg_idiv(" (e 1) ", " (e 2) ")"
+                (polyfill "after_imports" "
+def rg_idiv(a, b):
+    q = a // b
+    if q < 0 and q * b != a:
+        q = q + 1
+    return q
+")
+                )
                 java7 ( "((" (e 1) ") / (" (e 2) "))" )
                 php ( "intdiv(" (e 1) ", " (e 2) ")" )
                 * ( (e 1) " / " (e 2) )
@@ -4683,14 +4754,49 @@ inline std::string r_double_to_string(double v) {
                 
         +               cmdPlusOp:string             ( left:double right:string ) {
             templates {
-                    swift3 ( "String(" (e 1) ") + " (e 2) )
-                    swift6 ( "String(" (e 1) ") + " (e 2) )
+                    swift3 ( "r_double_to_string(" (e 1) ") " "+ " (e 2)
+(create_polyfill "
+func r_double_to_string(_ v: Double) -> String {
+    if v.isNaN { return \"NaN\" }
+    if v.isInfinite { return v > 0 ? \"Infinity\" : \"-Infinity\" }
+    return String(v)
+}
+") )
+                    swift6 ( "r_double_to_string(" (e 1) ") " "+ " (e 2)
+(create_polyfill "
+func r_double_to_string(_ v: Double) -> String {
+    if v.isNaN { return \"NaN\" }
+    if v.isInfinite { return v > 0 ? \"Infinity\" : \"-Infinity\" }
+    return String(v)
+}
+") )
                     kotlin ( "(" (e 1) ").toString() + " (e 2) )
                     dart ( "(" (e 1) ").toString() + " (e 2) )
-                    go ( "strings.Join([]string{ strconv.FormatFloat(" (e 1) ",'f', -1, 64)," (e 2) " }, \"\")" (imp "strings") (imp "strconv"))
-                    cpp ( "r_double_to_string(" (e 1) ")" (imp "<sstream>") (imp "<iomanip>") (imp "<string>") (imp "<cstdlib>")
+                    go ( "r_double_to_string(" (e 1) ") " "+ " (e 2)
+(imp "strconv") (imp "math")
+(create_polyfill "
+func r_double_to_string(v float64) string {
+    if math.IsNaN(v) {
+        return \"NaN\"
+    }
+    if math.IsInf(v, 1) {
+        return \"Infinity\"
+    }
+    if math.IsInf(v, -1) {
+        return \"-Infinity\"
+    }
+    return strconv.FormatFloat(v, 'f', -1, 64)
+}
+") )
+                    cpp ( "r_double_to_string(" (e 1) ") " "+ " (e 2)
+(imp "<sstream>") (imp "<iomanip>") (imp "<string>") (imp "<cstdlib>")
 (create_polyfill "
 inline std::string r_double_to_string(double v) {
+    /* Non-finite values are spelled as JavaScript spells them, on every
+       target: iostream would write inf / -nan. */
+    if (v != v) { return \"NaN\"; }
+    if (v > 1.7976931348623157e308) { return \"Infinity\"; }
+    if (v < -1.7976931348623157e308) { return \"-Infinity\"; }
     for (int p = 1; p < 18; p++) {
         std::ostringstream s;
         s << std::setprecision(p) << v;
@@ -4706,10 +4812,47 @@ inline std::string r_double_to_string(double v) {
     s << std::setprecision(17) << v;
     return s.str();
 }
-") " + " (e 2) )
-                    python ( "str(" (e 1) ") + " (e 2) )
-                    php ( (e 1) " . " (e 2) )
-                    rust ( "format!(\"{}{}\", " (e 1) ", " (e 2) ")" )
+") )
+                    python ( "r_double_to_string(" (e 1) ") " "+ " (e 2)
+(polyfill "after_imports" "
+def r_double_to_string(v):
+    if v != v:
+        return 'NaN'
+    if v in (float('inf'), float('-inf')):
+        return 'Infinity' if v > 0 else '-Infinity'
+    if v == v and v not in (float('inf'), float('-inf')) and v == int(v) and -9007199254740992.0 < v < 9007199254740992.0:
+        return str(int(v))
+    return str(v)
+") )
+                    php ( "r_double_to_string(" (e 1) ") " ". " (e 2)
+(create_polyfill '
+function r_double_to_string($v) {
+  if (is_nan($v)) { return "NaN"; }
+  if (is_infinite($v)) { return $v > 0 ? "Infinity" : "-Infinity"; }
+  return strval($v);
+}
+') )
+                    rust ( "format!(\"{}{}\", r_double_to_string(" (e 1) "), " (e 2) ")"
+(create_polyfill "
+fn r_double_to_string(v: f64) -> String {
+    if v.is_nan() {
+        return \"NaN\".to_string();
+    }
+    if v.is_infinite() {
+        return if v > 0.0 { \"Infinity\".to_string() } else { \"-Infinity\".to_string() };
+    }
+    v.to_string()
+}
+") )
+                    java7 ( "r_double_to_string(" (e 1) ") " "+ " (e 2)
+(create_polyfill "
+    static String r_double_to_string(double v) {
+        if (v == Math.rint(v) && Math.abs(v) < 9007199254740992.0) {
+            return String.valueOf((long) v);
+        }
+        return String.valueOf(v);
+    }
+") )
                     * ( (e 1) " + " (e 2) )
                 }
             }
@@ -4765,6 +4908,9 @@ def r_div_f64(a, b):
 "
 ) (imp "math")
             )
+            ; PHP 8 throws DivisionByZeroError for `/` by zero, floats too;
+            ; fdiv() is its IEEE division (INF, -INF, NAN).
+            php ( "fdiv(" (e 1) ", " (e 2) ")" )
             * ( (e 1) " / " (e 2) )
         } }
         ; `/` between two integers is real division. A target whose own `/` is
@@ -4782,6 +4928,7 @@ func r_div_f64(a float64, b float64) float64 {
 )
             )
             rust ( (custom _) )
+            php ( "fdiv(" (e 1) ", " (e 2) ")" )
             kotlin ( (e 1) ".toDouble() / " (e 2) ".toDouble()" )
             cpp ( "((double)(" (e 1) ") / (double)(" (e 2) "))" )
             java7 ( "((double)(" (e 1) ") / (double)(" (e 2) "))" )
@@ -8652,9 +8799,15 @@ std::string r_str_from_code(int cp) {
         double2str   cmdDoubleToString:string       ( value:double ) { 
             templates {
                 ranger ( "(double2str " (e 1) ")")
-                cpp ( "r_double_to_string(" (e 1) ")" (imp "<sstream>") (imp "<iomanip>") (imp "<string>") (imp "<cstdlib>")
+                cpp ( "r_double_to_string(" (e 1) ")"
+(imp "<sstream>") (imp "<iomanip>") (imp "<string>") (imp "<cstdlib>")
 (create_polyfill "
 inline std::string r_double_to_string(double v) {
+    /* Non-finite values are spelled as JavaScript spells them, on every
+       target: iostream would write inf / -nan. */
+    if (v != v) { return \"NaN\"; }
+    if (v > 1.7976931348623157e308) { return \"Infinity\"; }
+    if (v < -1.7976931348623157e308) { return \"-Infinity\"; }
     for (int p = 1; p < 18; p++) {
         std::ostringstream s;
         s << std::setprecision(p) << v;
@@ -8671,14 +8824,79 @@ inline std::string r_double_to_string(double v) {
     return s.str();
 }
 ") )
-                java7 ( "String.valueOf(" (e 1) " )")
-                php ( "strval(" (e 1) ")")
+                java7 ( "r_double_to_string(" (e 1) ")"
+(create_polyfill "
+    static String r_double_to_string(double v) {
+        if (v == Math.rint(v) && Math.abs(v) < 9007199254740992.0) {
+            return String.valueOf((long) v);
+        }
+        return String.valueOf(v);
+    }
+") )
+                php ( "r_double_to_string(" (e 1) ")"
+(create_polyfill '
+function r_double_to_string($v) {
+  if (is_nan($v)) { return "NaN"; }
+  if (is_infinite($v)) { return $v > 0 ? "Infinity" : "-Infinity"; }
+  return strval($v);
+}
+') )
                 scala ( "(" (e 1) ".toString)")
-                go ("strconv.FormatFloat(" (e 1) ",'f', -1, 64)" (imp "strconv"))
-                swift3 ("String(" (e 1) ")")
-                swift6 ("String(" (e 1) ")")
-                python ( "str(" (e 1) ")" )
-                rust ( (e 1) ".to_string()" )
+                go ( "r_double_to_string(" (e 1) ")"
+(imp "strconv") (imp "math")
+(create_polyfill "
+func r_double_to_string(v float64) string {
+    if math.IsNaN(v) {
+        return \"NaN\"
+    }
+    if math.IsInf(v, 1) {
+        return \"Infinity\"
+    }
+    if math.IsInf(v, -1) {
+        return \"-Infinity\"
+    }
+    return strconv.FormatFloat(v, 'f', -1, 64)
+}
+") )
+                swift3 ( "r_double_to_string(" (e 1) ")"
+(create_polyfill "
+func r_double_to_string(_ v: Double) -> String {
+    if v.isNaN { return \"NaN\" }
+    if v.isInfinite { return v > 0 ? \"Infinity\" : \"-Infinity\" }
+    return String(v)
+}
+") )
+                swift6 ( "r_double_to_string(" (e 1) ")"
+(create_polyfill "
+func r_double_to_string(_ v: Double) -> String {
+    if v.isNaN { return \"NaN\" }
+    if v.isInfinite { return v > 0 ? \"Infinity\" : \"-Infinity\" }
+    return String(v)
+}
+") )
+                python ( "r_double_to_string(" (e 1) ")"
+(polyfill "after_imports" "
+def r_double_to_string(v):
+    if v != v:
+        return 'NaN'
+    if v in (float('inf'), float('-inf')):
+        return 'Infinity' if v > 0 else '-Infinity'
+    if v == v and v not in (float('inf'), float('-inf')) and v == int(v) and -9007199254740992.0 < v < 9007199254740992.0:
+        return str(int(v))
+    return str(v)
+") )
+                rust ( "r_double_to_string(" (e 1) ")"
+(create_polyfill "
+fn r_double_to_string(v: f64) -> String {
+    if v.is_nan() {
+        return \"NaN\".to_string();
+    }
+    if v.is_infinite() {
+        return if v > 0.0 { \"Infinity\".to_string() } else { \"-Infinity\".to_string() };
+    }
+    v.to_string()
+}
+") )
                 csharp ( "(" (e 1) ").ToString(\"R\", System.Globalization.CultureInfo.InvariantCulture)" )
                 * ( "(" (e 1) ".toString())")
             }
@@ -8690,6 +8908,11 @@ inline std::string r_double_to_string(double v) {
                 cpp ( "r_double_to_string(" (e 1) ")" (imp "<sstream>") (imp "<iomanip>") (imp "<string>") (imp "<cstdlib>")
 (create_polyfill "
 inline std::string r_double_to_string(double v) {
+    /* Non-finite values are spelled as JavaScript spells them, on every
+       target: iostream would write inf / -nan. */
+    if (v != v) { return \"NaN\"; }
+    if (v > 1.7976931348623157e308) { return \"Infinity\"; }
+    if (v < -1.7976931348623157e308) { return \"-Infinity\"; }
     for (int p = 1; p < 18; p++) {
         std::ostringstream s;
         s << std::setprecision(p) << v;
@@ -8706,14 +8929,92 @@ inline std::string r_double_to_string(double v) {
     return s.str();
 }
 ") )
-                java7 ( "String.valueOf(" (e 1) " )")
-                php ( "strval(" (e 1) ")")
+                ; String.valueOf writes a whole double as "3.0" and every other
+                ; target writes "3": a finite whole value below 2^53 prints as
+                ; the long. Infinity / NaN are already JavaScript's spelling.
+                java7 ( "r_double_to_string(" (e 1) ")"
+(create_polyfill "
+    static String r_double_to_string(double v) {
+        if (v == Math.rint(v) && Math.abs(v) < 9007199254740992.0) {
+            return String.valueOf((long) v);
+        }
+        return String.valueOf(v);
+    }
+"))
+                ; strval() writes INF / -INF / NAN; JavaScript's spelling is used
+                ; on every target.
+                php ( "r_double_to_string(" (e 1) ")"
+(create_polyfill '
+function r_double_to_string($v) {
+  if (is_nan($v)) { return "NaN"; }
+  if (is_infinite($v)) { return $v > 0 ? "Infinity" : "-Infinity"; }
+  return strval($v);
+}
+'))
                 scala ( "(" (e 1) ".toString)")
-                go ("strconv.FormatFloat(" (e 1) ",'f', -1, 64)" (imp "strconv"))
-                swift3 ("String(" (e 1) ")")
-                swift6 ("String(" (e 1) ")")
-                python ( "str(" (e 1) ")" )
-                rust ( (e 1) ".to_string()" )
+                ; FormatFloat writes +Inf / -Inf; JavaScript's spelling is used on
+                ; every target.
+                go ("r_double_to_string(" (e 1) ")" (imp "strconv") (imp "math")
+(create_polyfill "
+func r_double_to_string(v float64) string {
+    if math.IsNaN(v) {
+        return \"NaN\"
+    }
+    if math.IsInf(v, 1) {
+        return \"Infinity\"
+    }
+    if math.IsInf(v, -1) {
+        return \"-Infinity\"
+    }
+    return strconv.FormatFloat(v, 'f', -1, 64)
+}
+"))
+                swift3 ("r_double_to_string(" (e 1) ")"
+(create_polyfill "
+func r_double_to_string(_ v: Double) -> String {
+    if v.isNaN { return \"NaN\" }
+    if v.isInfinite { return v > 0 ? \"Infinity\" : \"-Infinity\" }
+    return String(v)
+}
+"))
+                swift6 ("r_double_to_string(" (e 1) ")"
+(create_polyfill "
+func r_double_to_string(_ v: Double) -> String {
+    if v.isNaN { return \"NaN\" }
+    if v.isInfinite { return v > 0 ? \"Infinity\" : \"-Infinity\" }
+    return String(v)
+}
+"))
+                ; str() writes a whole double as "2.0" and infinity as "inf";
+                ; JavaScript writes "2" and "Infinity", and so does every target.
+                ; A finite whole value below 2^53 prints as the integer; -0.0
+                ; prints "0" as in JavaScript.
+                python ( "r_double_to_string(" (e 1) ")"
+                (polyfill "after_imports" "
+def r_double_to_string(v):
+    if v != v:
+        return 'NaN'
+    if v in (float('inf'), float('-inf')):
+        return 'Infinity' if v > 0 else '-Infinity'
+    if v == v and v not in (float('inf'), float('-inf')) and v == int(v) and -9007199254740992.0 < v < 9007199254740992.0:
+        return str(int(v))
+    return str(v)
+")
+                )
+                ; to_string() writes inf / -inf; JavaScript's spelling is used on
+                ; every target.
+                rust ( "r_double_to_string(" (e 1) ")"
+(create_polyfill "
+fn r_double_to_string(v: f64) -> String {
+    if v.is_nan() {
+        return \"NaN\".to_string();
+    }
+    if v.is_infinite() {
+        return if v > 0.0 { \"Infinity\".to_string() } else { \"-Infinity\".to_string() };
+    }
+    v.to_string()
+}
+"))
                 ; "R" is the round-trip format -- the shortest text that reads
                 ; back as the same double, which is what every other target
                 ; writes. The invariant culture is not optional: the default

@@ -185,7 +185,16 @@ class RangerPythonClassWriter {
   fn WriteScalarValue:void (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
     switch node.value_type {
       case RangerNodeType.Double {
-        wr.out(("" + node.double_value) , false)
+        ; `"" + 0.0` is "0", which Python reads as an int: `z = 0` then
+        ; `z * -1.0` is still int arithmetic for a while, and -0.0 written as
+        ; `0` lost its sign, so 1/-0 answered +inf. The `.0` keeps the literal
+        ; a float, and a negative zero is written with its sign.
+        def dd_str:string (this.doubleText(node.double_value))
+        if (this.doubleNeedsPointZero(dd_str)) {
+          wr.out((dd_str + ".0") false)
+        } {
+          wr.out(dd_str false)
+        }
       }
       case RangerNodeType.String {
         def s:string (this.EncodeString(node ctx wr))

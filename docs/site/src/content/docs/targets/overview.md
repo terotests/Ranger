@@ -70,9 +70,10 @@ type for the group on every writer. Use `is` for the test of a group.
 
 The tests `tests/shapes.test.ts` and `tests/is-operator.test.ts` compile and
 run the fixtures on the toolchains that the job has. They do not run the llvm
-target. The llvm writer compiles a shape and its `is` test runs, but a `case`
-binding stops the program at run time, and a case with a `string` field calls
-`ranger_strdup`, which the C runtime does not define.
+target. Shapes, `is` and `case` work on llvm when the program is compiled with
+`-target=<triple>` and linked with `runtime/ranger_rt.c` and
+`runtime/ranger_mem.c`. Without `-target` the writer makes freestanding IR
+with 32 bit pointers, which a native linker cannot run.
 
 ## Other targets in the language file
 
@@ -119,9 +120,8 @@ each target.
   Use `int64` when the program must cross 2³¹ on every target.
 - **Integer division.** `/` on two integers gives a double. Use `idiv` when
   the program needs a whole number. `idiv` truncates toward zero on every
-  target except Python, where it writes `//` and rounds down:
-  `(idiv -7 2)` is `-3` on JavaScript, Go, C++, Rust, PHP and Java, and `-4`
-  on Python.
+  target: `(idiv -7 2)` is `-3`. On Python it calls a helper, because `//`
+  rounds down there.
   `to_int` converts a double to an integer.
 - **`to_int` of a negative double.** The reference semantics is floor:
   `(to_int -1.5)` is `-2`. JavaScript, C++, Python, PHP, Rust and Go follow

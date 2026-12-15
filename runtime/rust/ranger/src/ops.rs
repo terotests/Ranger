@@ -51,7 +51,7 @@ pub fn dir_exists(a1_path: &str) -> bool {
 }
 
 pub fn double2str(a1_value: f64) -> String {
-    (a1_value.to_string()).to_string()
+    (r_double_to_string(a1_value)).to_string()
 }
 
 pub fn error_msg() -> String {
@@ -167,6 +167,16 @@ pub fn write_file(a1_path: &str, a2_file: &str, a3_data: &str) {
 }
 
 // ---- helpers the templates call (their polyfills)
+
+fn r_double_to_string(v: f64) -> String {
+    if v.is_nan() {
+        return "NaN".to_string();
+    }
+    if v.is_infinite() {
+        return if v > 0.0 { "Infinity".to_string() } else { "-Infinity".to_string() };
+    }
+    v.to_string()
+}
 
 fn r_file_mtime(path_name: &str, file_name: &str) -> i64 {
     let full = format!("{}/{}", path_name, file_name);

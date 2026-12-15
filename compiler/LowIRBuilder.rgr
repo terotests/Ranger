@@ -379,6 +379,9 @@ class LowIRBuilderPass {
     if (this.wasmStrEnabled(lctx)) {
       return (this.emitStrdupExpr(strPtr lctx))
     }
+    if (this.strRcEnabled(lctx) == false) {
+      return strPtr
+    }
     def ps:[string]
     push ps "i8*"
     this.ensureExternDecl("ranger_strdup_opt" "i8*" ps false)
@@ -388,6 +391,14 @@ class LowIRBuilderPass {
   }
 
   fn emitStrdupExpr:string (strPtr:string lctx:LowIRLowerContext) {
+    ; A freestanding target without -wasmrc has no string runtime and never
+    ; frees a string, so the copy is not needed and ranger_strdup is not
+    ; declared there: calling it gave IR that llvm rejects ("use of undefined
+    ; value '@ranger_strdup'"), for example in the constructor of any class or
+    ; shape case with a string field.
+    if (this.strRcEnabled(lctx) == false) {
+      return strPtr
+    }
     def dupArgs:[string]
     def dupArgTypes:[string]
     push dupArgs strPtr

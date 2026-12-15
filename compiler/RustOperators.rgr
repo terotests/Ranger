@@ -246,7 +246,9 @@ extension RangerRustClassWriter {
       def sfc:CodeNode (o.getFirst())
       if (sfc.vref == "to_string") {
         def sarg:CodeNode (this.rustUnwrapParens((o.getSecond())))
-        if ((((sarg.eval_type == RangerNodeType.Integer) || (sarg.eval_type == RangerNodeType.Double)) || (sarg.eval_type == RangerNodeType.Boolean)) || (sarg.eval_type == RangerNodeType.String)) {
+        ; not a double: `{}` writes inf / NaN where to_string writes
+        ; Infinity / NaN (r_double_to_string), the spelling of every target
+        if (((sarg.eval_type == RangerNodeType.Integer) || (sarg.eval_type == RangerNodeType.Boolean)) || (sarg.eval_type == RangerNodeType.String)) {
           return sarg
         }
       }
@@ -281,7 +283,17 @@ extension RangerRustClassWriter {
           }
         }
         wr.in_format_args = ooSfc
+        ; `{}` writes a double as inf / NaN; to_string writes Infinity / NaN
+        ; (JavaScript's spelling, as on every target), so a double operand is
+        ; spelled through the same test, inline: no helper to define twice
+        def ooDbl:boolean ((ooR.eval_type == RangerNodeType.Double) && (ooSfc == false))
+        if ooDbl {
+          wr.out("{ let rv: f64 = " false)
+        }
         this.WalkNode(oo ctx wr)
+        if ooDbl {
+          wr.out("; if rv.is_nan() { \"NaN\".to_string() } else if rv.is_infinite() { if rv > 0.0 { \"Infinity\".to_string() } else { \"-Infinity\".to_string() } } else { rv.to_string() } }" false)
+        }
         wr.in_format_args = false
         wr.suppress_expr_parens = false
         ctx.unsetInExpr()
