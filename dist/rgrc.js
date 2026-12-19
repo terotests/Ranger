@@ -92712,6 +92712,9 @@ class RustLower  {
       if ( a.name == "cfg" && a.value.split(" ").join("") == "(not(ranger))" ) {
         return false;
       }
+      if ( a.name == "cfg" && RustLower.verifierCfg(a.value.split(" ").join("")) ) {
+        return false;
+      }
       if ( a.name == "cfg" ) {
         const cv = a.value.split(" ").join("");
         const fon = RustLower.featureOf(cv);
@@ -96792,6 +96795,9 @@ class RustLower  {
     this.out.line("return " + c.code);
   };
   lowerStmt (st) {
+    if ( st.attrs.length > 0 && false == this.targetKeeps(st) ) {
+      return;
+    }
     const k = st.kind;
     if ( k == "let" ) {
       this.lowerLet(st);
@@ -104801,6 +104807,10 @@ RustLower.normPath = function(path) {
     out.push(p);
   }
   return out.join("/");
+};
+RustLower.verifierCfg = function(v) {
+  const names = ["(verus_keep_ghost)", "(verus_only)", "(verus)", "(kani)", "(creusot)", "(prusti)"];
+  return names.indexOf(v) >= 0;
 };
 RustLower.featureOf = function(v) {
   if ( v.startsWith("(feature=") == false ) {
