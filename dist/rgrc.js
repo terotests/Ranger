@@ -92323,6 +92323,7 @@ class RustLower  {
     this.fileName = "";
     this.ownerGenerics = [];
     this.fnBoundTypes = {};
+    this.constGenerics = {};
     this.selfArgs = [];
     this.fnInstQueue = [];
     this.fnInstNames = {};
@@ -94083,6 +94084,9 @@ class RustLower  {
     let fnBound = {};
     // Loop start
     for ( const g of gp.kids) {
+      if ( g.kind == "const_param" ) {
+        this.constGenerics[g.name] = true;
+      }
       if ( g.kind == "type_param" ) {
         const bs = g.kid(0);
         let names = [];
@@ -99339,6 +99343,10 @@ class RustLower  {
       const fk1 = this.resolveItem(segs, "fn");
       if ( fk1 != "" ) {
         return this.fnValue(fk1, n);
+      }
+      if ( ( typeof(this.constGenerics[name] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.constGenerics, name) ) ) {
+        this.err(n, ("the const generic `" + name) + "` as a value is not in the Ranger subset of Rust: array lengths are erased, so use `len()` or pass the length as an argument");
+        return this.unit();
       }
       this.err(n, ("unknown name `" + name) + "`");
       return this.unit();
