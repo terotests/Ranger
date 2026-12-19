@@ -1295,10 +1295,44 @@ class RangerGenericClassWriter {
     if (procCl.is_process == false) {
       return false
     }
+    if procNewBypass {
+      return false
+    }
     def pc:RangerProcessCodegen (new RangerProcessCodegen())
     def lang:string (procNewCtx.getTargetLang())
-    pc.writeWrappedNewCall(procNewNode procNewCtx outWr lang this)
+    if ((lang == "es6") || (lang == "kotlin") || (lang == "swift6") || (lang == "swift3")) {
+      pc.writeWrappedNewCall(procNewNode procNewCtx outWr lang this)
+      return true
+    }
+    ; every other target: the plain `new`, then one call that registers it
+    ; (RangerProcessClass writes __rangerAdoptRoot / __rangerAdoptChild)
+    outWr.out("(" false)
+    procNewBypass = true
+    this.writeNewCall(procNewNode procNewCtx outWr)
+    procNewBypass = false
+    outWr.out(")" false)
+    outWr.out(this.processMemberSep() false)
+    def procClU:RangerAppClassDesc (unwrap procNewNode.clDesc)
+    if ((RangerProcessCodegen.isNamedProcess(procClU)) == false) {
+      if (RangerProcessCodegen.isInProcessInstanceMethod(procNewCtx)) {
+        outWr.out((((procNewCtx.transformMemberWord("__rangerAdoptChild")) + "(" + (this.processSelfRef())) + ")") false)
+        return true
+      }
+    }
+    outWr.out(((procNewCtx.transformMemberWord("__rangerAdoptRoot")) + "()") false)
     return true
+  }
+
+  ; set while the plain `new` of a process is written inside its adopt call
+  def procNewBypass:boolean false
+
+  ; how a method is called on an object, and how the current object is
+  ; named, for the process adopt call
+  fn processMemberSep:string () {
+    return "."
+  }
+  fn processSelfRef:string () {
+    return "this"
   }
 
   ; How a class is named where it is used. A writer that emits native

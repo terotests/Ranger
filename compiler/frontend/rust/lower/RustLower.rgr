@@ -33,6 +33,8 @@ class RustLower {
   def ownerGenerics:[string]
   ; generic name -> function type, for `F: Fn(A) -> B`
   def fnBoundTypes:[string:RsType]
+  ; `const N: usize` generics: erased, so their name has no value (D: const generics)
+  def constGenerics:[string:boolean]
   ; the type arguments of the instance being written (`Self` of Stack<i64>)
   def selfArgs:[RsType]
   ; monomorphized generic functions and structs still to write
@@ -2059,6 +2061,9 @@ class RustLower {
     def gp:RustNode (m.kid(0))
     def fnBound:[string:boolean]
     for gp.kids g:RustNode gi {
+      if (g.kind == "const_param") {
+        set constGenerics g.name true
+      }
       if (g.kind == "type_param") {
         def bs:RustNode (g.kid(0))
         def names:[string]
@@ -7681,6 +7686,11 @@ class RustLower {
       def fk1:string (this.resolveItem(segs "fn"))
       if (fk1 != "") {
         return (this.fnValue(fk1 n))
+      }
+      if (has constGenerics name) {
+        ; the array length is erased: [i64; N] is a Vec on every target
+        this.err(n (("the const generic `" + name) + "` as a value is not in the Ranger subset of Rust: array lengths are erased, so use `len()` or pass the length as an argument"))
+        return (this.unit())
       }
       this.err(n (("unknown name `" + name) + "`"))
       return (this.unit())

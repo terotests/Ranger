@@ -3483,7 +3483,16 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
       }
     }
   }
+  fn processMemberSep:string () {
+    return "->"
+  }
+  fn processSelfRef:string () {
+    return "shared_from_this()"
+  }
   fn writeNewCall:void  (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
+    if (this.tryWriteProcessNewCall(node ctx wr)) {
+      return
+    }
     if node.hasNewOper {
       def cl:RangerAppClassDesc node.clDesc
       def fc:CodeNode (node.getSecond())
@@ -4419,11 +4428,11 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
 
         ctx.setCompilerSetting( 'mainclass' (cl.name) )
 
-        wr.out("int main(int argc, char* argv[]) {" true)
+        wr.out("int main(int __rg_argc, char* __rg_argv[]) {" true)
         wr.indent(1)
 
-        wr.out("__g_argc = argc;" true)
-        wr.out("__g_argv = argv;" true)
+        wr.out("__g_argc = __rg_argc;" true)
+        wr.out("__g_argv = __rg_argv;" true)
 
         def subCtx:RangerAppWriterContext (unwrap variant.fnCtx)
         subCtx.in_main = true

@@ -11,7 +11,7 @@ Swift 3 (superseded by the Swift 6 writer). Same pipeline as `rgrc`, with exampl
 The examples cover hello/infix/optionals, the `shape` / `case` / `group` closed variant
 families, and the `@process` runtime. A target that genuinely cannot build an example is
 disabled in the picker with the reason on hover, rather than dropping compiler errors in
-the output pane — Scala, for instance, cannot compile `RangerProcess.rgr`.
+the output pane. The `@process` examples run on every target except Rust and Scala.
 
 The **Rust:** examples are strict Rust modules (`.rs`, see
 [`docs/plans/PLAN_RUST_SYNTAX.md`](../docs/plans/PLAN_RUST_SYNTAX.md)): valid Rust that the

@@ -1737,7 +1737,9 @@ class RangerRustClassWriter {
                 wr.out("Rc::new(RefCell::new(__self_rc.clone()))" false)
                 return
               }
-              wr.out("__self_rc" false)
+              ; the hidden argument is a reference; `this` as a value is the
+              ; handle itself, which a call or a field takes by value
+              wr.out("__self_rc.clone()" false)
               return
             }
           }

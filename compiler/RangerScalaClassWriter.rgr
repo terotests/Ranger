@@ -1105,8 +1105,10 @@ Import "ForLoopAnalysis.rgr"
     def b_had_app:boolean false
     def app_obj:RangerAppFunctionDesc
 
+    ; `sfn main` and `sfn m@(main)` both mark the entry point: the flag, not
+    ; the name, says which static method is the application's main.
     cl.static_methods.forEach({
-      if( item.name != "main" ) {
+      if( ((item.name != "main") && ((item.nameNode.hasFlag("main")) == false)) ) {
         b_has_non_main_static = true
       } {
         b_had_app = true

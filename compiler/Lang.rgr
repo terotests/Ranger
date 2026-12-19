@@ -4503,6 +4503,7 @@ func r_double_to_string(v float64) string {
 func r_double_to_string(_ v: Double) -> String {
     if v.isNaN { return \"NaN\" }
     if v.isInfinite { return v > 0 ? \"Infinity\" : \"-Infinity\" }
+    if abs(v) < 9007199254740992.0 && v == Double(Int64(v)) { return String(Int64(v)) }
     return String(v)
 }
 ") )
@@ -4511,11 +4512,29 @@ func r_double_to_string(_ v: Double) -> String {
 func r_double_to_string(_ v: Double) -> String {
     if v.isNaN { return \"NaN\" }
     if v.isInfinite { return v > 0 ? \"Infinity\" : \"-Infinity\" }
+    if abs(v) < 9007199254740992.0 && v == Double(Int64(v)) { return String(Int64(v)) }
     return String(v)
 }
 ") )
-                    kotlin ( (e 1) " + (" (e 2) ").toString()" )
-                    dart ( (e 1) " + (" (e 2) ").toString()" )
+                    kotlin ( (e 1) " + " "r_double_to_string(" (e 2) ")"
+(create_polyfill "
+fun r_double_to_string(v: Double): String {
+    if (v.isNaN()) return \"NaN\"
+    if (v.isInfinite()) return if (v > 0) \"Infinity\" else \"-Infinity\"
+    if (v == Math.rint(v) && Math.abs(v) < 9007199254740992.0) return v.toLong().toString()
+    return v.toString()
+}
+") )
+                    dart ( (e 1) " + " "r_double_to_string(" (e 2) ")"
+(create_polyfill "
+String r_double_to_string(num n) {
+  final double v = n.toDouble();
+  if (v.isNaN) return \"NaN\";
+  if (v.isInfinite) return v > 0 ? \"Infinity\" : \"-Infinity\";
+  if (v == v.roundToDouble() && v.abs() < 9007199254740992.0) return v.toInt().toString();
+  return v.toString();
+}
+") )
                     cpp ( (e 1) " + " "r_double_to_string(" (e 2) ")"
 (imp "<sstream>") (imp "<iomanip>") (imp "<string>") (imp "<cstdlib>")
 (create_polyfill "
@@ -4568,6 +4587,15 @@ def r_double_to_string(v):
         }
         return String.valueOf(v);
     }
+") )
+                    scala ( (e 1) " + " "r_double_to_string(" (e 2) ")"
+(create_polyfill "
+def r_double_to_string(v: Double): String = {
+  if (v.isNaN) return \"NaN\"
+  if (v.isInfinite) return (if (v > 0) \"Infinity\" else \"-Infinity\")
+  if (v == Math.rint(v) && Math.abs(v) < 9007199254740992.0) return v.toLong.toString
+  v.toString
+}
 ") )
                     * ( (e 1) " + " (e 2) )
                 }
@@ -4759,6 +4787,7 @@ def rg_idiv(a, b):
 func r_double_to_string(_ v: Double) -> String {
     if v.isNaN { return \"NaN\" }
     if v.isInfinite { return v > 0 ? \"Infinity\" : \"-Infinity\" }
+    if abs(v) < 9007199254740992.0 && v == Double(Int64(v)) { return String(Int64(v)) }
     return String(v)
 }
 ") )
@@ -4767,11 +4796,29 @@ func r_double_to_string(_ v: Double) -> String {
 func r_double_to_string(_ v: Double) -> String {
     if v.isNaN { return \"NaN\" }
     if v.isInfinite { return v > 0 ? \"Infinity\" : \"-Infinity\" }
+    if abs(v) < 9007199254740992.0 && v == Double(Int64(v)) { return String(Int64(v)) }
     return String(v)
 }
 ") )
-                    kotlin ( "(" (e 1) ").toString() + " (e 2) )
-                    dart ( "(" (e 1) ").toString() + " (e 2) )
+                    kotlin ( "r_double_to_string(" (e 1) ") " "+ " (e 2)
+(create_polyfill "
+fun r_double_to_string(v: Double): String {
+    if (v.isNaN()) return \"NaN\"
+    if (v.isInfinite()) return if (v > 0) \"Infinity\" else \"-Infinity\"
+    if (v == Math.rint(v) && Math.abs(v) < 9007199254740992.0) return v.toLong().toString()
+    return v.toString()
+}
+") )
+                    dart ( "r_double_to_string(" (e 1) ") " "+ " (e 2)
+(create_polyfill "
+String r_double_to_string(num n) {
+  final double v = n.toDouble();
+  if (v.isNaN) return \"NaN\";
+  if (v.isInfinite) return v > 0 ? \"Infinity\" : \"-Infinity\";
+  if (v == v.roundToDouble() && v.abs() < 9007199254740992.0) return v.toInt().toString();
+  return v.toString();
+}
+") )
                     go ( "r_double_to_string(" (e 1) ") " "+ " (e 2)
 (imp "strconv") (imp "math")
 (create_polyfill "
@@ -4852,6 +4899,15 @@ fn r_double_to_string(v: f64) -> String {
         }
         return String.valueOf(v);
     }
+") )
+                    scala ( "r_double_to_string(" (e 1) ") " "+ " (e 2)
+(create_polyfill "
+def r_double_to_string(v: Double): String = {
+  if (v.isNaN) return \"NaN\"
+  if (v.isInfinite) return (if (v > 0) \"Infinity\" else \"-Infinity\")
+  if (v == Math.rint(v) && Math.abs(v) < 9007199254740992.0) return v.toLong.toString
+  v.toString
+}
 ") )
                     * ( (e 1) " + " (e 2) )
                 }
@@ -6077,7 +6133,7 @@ inline std::string r_trim_right(const std::string& s) {
             templates {
                 ranger ( "( strsplit " (e 1) " " (e 2) " )")
                 ; TODO: C++ version, requires perhaps external lib to do it directly to vector<std::string>
-                scala ( (e 1) ".split(" (e 2) ").to[collection.mutable.ArrayBuffer]")  
+                scala ( "collection.mutable.ArrayBuffer(" (e 1) ".split(java.util.regex.Pattern.quote(" (e 2) "), -1): _*)")  
                 csharp ( "RgStr.Split(" (e 1) ", " (e 2) ")"
                 (polyfill "after_imports" "
 static class RgStr {
@@ -7026,6 +7082,7 @@ const r_cb_dec = { d: null, u: null, slice: function (b, a, e) {
                 dart ( (imp "dart:typed_data") "Uint8List(" (e 1) ")" )
                 swift6 ( "[UInt8](repeating: 0, count: Int(" (e 1) "))" )
                 swift3 ( "[UInt8](repeating: 0, count: Int(" (e 1) "))" )
+                scala ( "new Array[Byte](" (e 1) ")" )
                 kotlin ( "ByteArray((" (e 1) ").toInt())" )
                 csharp ( "new byte[" (e 1) "]" )
                 php ( "r_buf_alloc(" (e 1) ")"
@@ -7079,6 +7136,7 @@ function r_buf_slice($buf, $start, $end) {
                 dart ( (e 1) ".length" )
                 swift6 ( (e 1) ".count" )
                 csharp ( (e 1) ".Length" )
+                scala ( (e 1) ".length" )
                 kotlin ( (e 1) ".size.toLong()" )
                 php ( "strlen(" (e 1) "->d)" )
             }
@@ -7098,6 +7156,7 @@ function r_buf_slice($buf, $start, $end) {
                 dart ( (e 1) "[" (e 2) "]" )
                 swift6 ( "Int(" (e 1) "[Int(" (e 2) ")])" )
                 csharp ( "((int)" (e 1) "[" (e 2) "])" )
+                scala ( "(" (e 1) "(" (e 2) ") & 0xFF)" )
                 kotlin ( "(" (e 1) "[(" (e 2) ").toInt()].toLong() and 0xFFL)" )
                 php ( "ord(" (e 1) "->d[" (e 2) "])" )
             }
@@ -7117,6 +7176,7 @@ function r_buf_slice($buf, $start, $end) {
                 dart ( (e 1) "[" (e 2) "] = " (e 3) ";" )
                 swift6 ( (e 1) "[Int(" (e 2) ")] = UInt8(" (e 3) ")" )
                 csharp ( (e 1) "[" (e 2) "] = (byte)" (e 3) ";" )
+                scala ( (e 1) "(" (e 2) ") = (" (e 3) ").toByte" )
                 kotlin ( (e 1) "[(" (e 2) ").toInt()] = (" (e 3) ").toByte()" )
                 php ( (e 1) "->d[" (e 2) "] = chr(" (e 3) " & 255);" )
             }
@@ -7136,6 +7196,7 @@ function r_buf_slice($buf, $start, $end) {
                 dart ( (imp "dart:convert") (imp "dart:typed_data") "Uint8List.fromList(utf8.encode(" (e 1) "))" )
                 swift6 ( "Array(" (e 1) ".utf8)" )
                 csharp ( "System.Text.Encoding.UTF8.GetBytes(" (e 1) ")" )
+                scala ( (e 1) ".getBytes(java.nio.charset.StandardCharsets.UTF_8)" )
                 kotlin ( (e 1) ".toByteArray(Charsets.UTF_8)" )
                 php ( "r_buf_from_string(" (e 1) ")" )
             }
@@ -7183,6 +7244,7 @@ std::string r_buffer_to_string(const std::vector<uint8_t>& data) {
                 dart ( (imp "dart:convert") "utf8.decode(" (e 1) ")" )
                 swift6 ( "String(bytes: " (e 1) ", encoding: .utf8) ?? \"\"" )
                 csharp ( "System.Text.Encoding.UTF8.GetString(" (e 1) ")" )
+                scala ( "new String(" (e 1) ", java.nio.charset.StandardCharsets.UTF_8)" )
                 kotlin ( "String(" (e 1) ", Charsets.UTF_8)" )
                 php ( (e 1) "->d" )
             }
@@ -7324,6 +7386,7 @@ static byte[] r_buffer_read_file(String path, String filename) {
                 python ( (e 1) "[" (e 2) ":" (e 2) "+" (e 5) "] = " (e 3) "[" (e 4) ":" (e 4) "+" (e 5) "]" )
                 swift6 ( (e 1) ".replaceSubrange(Int(" (e 2) ")..<Int(" (e 2) "+" (e 5) "), with: " (e 3) "[Int(" (e 4) ")..<Int(" (e 4) "+" (e 5) ")])" )
                 csharp ( "Array.Copy(" (e 3) ", (int)" (e 4) ", " (e 1) ", (int)" (e 2) ", (int)" (e 5) ");" )
+                scala ( "System.arraycopy(" (e 3) ", " (e 4) ", " (e 1) ", " (e 2) ", " (e 5) ")" )
                 kotlin ( "System.arraycopy(" (e 3) ", (" (e 4) ").toInt(), " (e 1) ", (" (e 2) ").toInt(), (" (e 5) ").toInt())" )
                 php ( "r_buf_copy(" (e 1) ", " (e 2) ", " (e 3) ", " (e 4) ", " (e 5) ");" )
             }
@@ -7343,6 +7406,7 @@ static byte[] r_buffer_read_file(String path, String filename) {
                 python ( (e 1) "[" (e 3) ":" (e 4) "] = [" (e 2) "] * (" (e 4) " - " (e 3) ")" )
                 swift6 ( (e 1) ".replaceSubrange(Int(" (e 3) ")..<Int(" (e 4) "), with: repeatElement(UInt8(" (e 2) "), count: Int(" (e 4) "-" (e 3) ")))" )
                 csharp ( "Array.Fill(" (e 1) ", (byte)" (e 2) ", (int)" (e 3) ", (int)(" (e 4) "-" (e 3) "))" )
+                scala ( "java.util.Arrays.fill(" (e 1) ", " (e 3) ", " (e 4) ", (" (e 2) ").toByte)" )
                 kotlin ( "java.util.Arrays.fill(" (e 1) ", (" (e 3) ").toInt(), (" (e 4) ").toInt(), (" (e 2) ").toByte())" )
             }
         }
@@ -7360,6 +7424,7 @@ static byte[] r_buffer_read_file(String path, String filename) {
                 python ( "bytearray(" (e 1) "[" (e 2) ":" (e 3) "])" )
                 swift6 ( "Array(" (e 1) "[Int(" (e 2) ")..<Int(" (e 3) ")])" )
                 csharp ( (e 1) "[((int)" (e 2) ")..((int)" (e 3) ")]" )
+                scala ( "java.util.Arrays.copyOfRange(" (e 1) ", " (e 2) ", " (e 3) ")" )
                 kotlin ( (e 1) ".copyOfRange((" (e 2) ").toInt(), (" (e 3) ").toInt())" )
                 php ( "r_buf_slice(" (e 1) ", " (e 2) ", " (e 3) ")" )
             }
@@ -8063,7 +8128,7 @@ fn rg_substring(s: &str, from: i64, to: i64) -> String {
                 dart ( (e 1) ".keys.toList()" )
                 swift3 ("Array(" (e 1) ".keys)")
                 swift6 ("Array(" (e 1) ".keys)")
-                scala ( (e 1) ".keys.to[collection.mutable.ArrayBuffer]")
+                scala ( "collection.mutable.ArrayBuffer(" (e 1) ".keys.toSeq: _*)")
                 php ("array_keys(" (e 1) ")")
                 es6 ( "Object.keys(" (e 1) ")")
                 csharp ( "new List<String>(" (e 1) ".Keys)")
@@ -8841,7 +8906,34 @@ function r_double_to_string($v) {
   return strval($v);
 }
 ') )
-                scala ( "(" (e 1) ".toString)")
+                scala ( "r_double_to_string(" (e 1) ")"
+(create_polyfill "
+def r_double_to_string(v: Double): String = {
+  if (v.isNaN) return \"NaN\"
+  if (v.isInfinite) return (if (v > 0) \"Infinity\" else \"-Infinity\")
+  if (v == Math.rint(v) && Math.abs(v) < 9007199254740992.0) return v.toLong.toString
+  v.toString
+}
+"))
+                kotlin ( "r_double_to_string(" (e 1) ")"
+(create_polyfill "
+fun r_double_to_string(v: Double): String {
+    if (v.isNaN()) return \"NaN\"
+    if (v.isInfinite()) return if (v > 0) \"Infinity\" else \"-Infinity\"
+    if (v == Math.rint(v) && Math.abs(v) < 9007199254740992.0) return v.toLong().toString()
+    return v.toString()
+}
+"))
+                dart ( "r_double_to_string(" (e 1) ")"
+(create_polyfill "
+String r_double_to_string(num n) {
+  final double v = n.toDouble();
+  if (v.isNaN) return \"NaN\";
+  if (v.isInfinite) return v > 0 ? \"Infinity\" : \"-Infinity\";
+  if (v == v.roundToDouble() && v.abs() < 9007199254740992.0) return v.toInt().toString();
+  return v.toString();
+}
+"))
                 go ( "r_double_to_string(" (e 1) ")"
 (imp "strconv") (imp "math")
 (create_polyfill "
@@ -8863,6 +8955,7 @@ func r_double_to_string(v float64) string {
 func r_double_to_string(_ v: Double) -> String {
     if v.isNaN { return \"NaN\" }
     if v.isInfinite { return v > 0 ? \"Infinity\" : \"-Infinity\" }
+    if abs(v) < 9007199254740992.0 && v == Double(Int64(v)) { return String(Int64(v)) }
     return String(v)
 }
 ") )
@@ -8871,6 +8964,7 @@ func r_double_to_string(_ v: Double) -> String {
 func r_double_to_string(_ v: Double) -> String {
     if v.isNaN { return \"NaN\" }
     if v.isInfinite { return v > 0 ? \"Infinity\" : \"-Infinity\" }
+    if abs(v) < 9007199254740992.0 && v == Double(Int64(v)) { return String(Int64(v)) }
     return String(v)
 }
 ") )
@@ -8951,7 +9045,34 @@ function r_double_to_string($v) {
   return strval($v);
 }
 '))
-                scala ( "(" (e 1) ".toString)")
+                scala ( "r_double_to_string(" (e 1) ")"
+(create_polyfill "
+def r_double_to_string(v: Double): String = {
+  if (v.isNaN) return \"NaN\"
+  if (v.isInfinite) return (if (v > 0) \"Infinity\" else \"-Infinity\")
+  if (v == Math.rint(v) && Math.abs(v) < 9007199254740992.0) return v.toLong.toString
+  v.toString
+}
+"))
+                kotlin ( "r_double_to_string(" (e 1) ")"
+(create_polyfill "
+fun r_double_to_string(v: Double): String {
+    if (v.isNaN()) return \"NaN\"
+    if (v.isInfinite()) return if (v > 0) \"Infinity\" else \"-Infinity\"
+    if (v == Math.rint(v) && Math.abs(v) < 9007199254740992.0) return v.toLong().toString()
+    return v.toString()
+}
+"))
+                dart ( "r_double_to_string(" (e 1) ")"
+(create_polyfill "
+String r_double_to_string(num n) {
+  final double v = n.toDouble();
+  if (v.isNaN) return \"NaN\";
+  if (v.isInfinite) return v > 0 ? \"Infinity\" : \"-Infinity\";
+  if (v == v.roundToDouble() && v.abs() < 9007199254740992.0) return v.toInt().toString();
+  return v.toString();
+}
+"))
                 ; FormatFloat writes +Inf / -Inf; JavaScript's spelling is used on
                 ; every target.
                 go ("r_double_to_string(" (e 1) ")" (imp "strconv") (imp "math")
@@ -8974,6 +9095,7 @@ func r_double_to_string(v float64) string {
 func r_double_to_string(_ v: Double) -> String {
     if v.isNaN { return \"NaN\" }
     if v.isInfinite { return v > 0 ? \"Infinity\" : \"-Infinity\" }
+    if abs(v) < 9007199254740992.0 && v == Double(Int64(v)) { return String(Int64(v)) }
     return String(v)
 }
 "))
@@ -8982,6 +9104,7 @@ func r_double_to_string(_ v: Double) -> String {
 func r_double_to_string(_ v: Double) -> String {
     if v.isNaN { return \"NaN\" }
     if v.isInfinite { return v > 0 ? \"Infinity\" : \"-Infinity\" }
+    if abs(v) < 9007199254740992.0 && v == Double(Int64(v)) { return String(Int64(v)) }
     return String(v)
 }
 "))
@@ -9095,7 +9218,7 @@ static Integer _getIntegerOrNull ( String str ) {
 "
 )                    
                 )
-                go ("r_str_2_i64(" (e 1) ")"
+                go ("r_str_2_i64(" (e 1) ")" (imp "strconv")
 
 (create_polyfill
 "
@@ -10797,6 +10920,8 @@ static class RgList {
                  csharp ( nl "Console.Write(\"\\x1b[2J\\x1b[H\");" nl (imp "System"))
                  swift3 ( nl "print(\"\\u{1b}[2J\\u{1b}[H\", terminator: \"\")" nl)
                  swift6 ( nl "print(\"\\u{1b}[2J\\u{1b}[H\", terminator: \"\")" nl)
+                 dart ( nl "stdout.write(\"\\x1b[2J\\x1b[H\");" nl (imp "dart:io"))
+                 scala ( nl "print(\"\\u001b[2J\\u001b[H\")" nl)
                  * ( nl "process.stdout.write(\"\\x1b[2J\\x1b[H\");" nl)
             }
         }
@@ -10815,6 +10940,8 @@ static class RgList {
                  csharp ( nl "Console.Write($\"\\x1b[{" (e 2) "};{" (e 1) "}H\");" nl (imp "System"))
                  swift3 ( nl "print(\"\\u{1b}[\\(" (e 2) ");\\(" (e 1) ")H\", terminator: \"\")" nl)
                  swift6 ( nl "print(\"\\u{1b}[\\(" (e 2) ");\\(" (e 1) ")H\", terminator: \"\")" nl)
+                 dart ( nl "stdout.write(\"\\x1b[${" (e 2) "};${" (e 1) "}H\");" nl (imp "dart:io"))
+                 scala ( nl "print(\"\\u001b[\" + (" (e 2) ") + \";\" + (" (e 1) ") + \"H\")" nl)
                  * ( nl "process.stdout.write(`\\x1b[${" (e 2) "};${" (e 1) "}H`);" nl)
             }
         }
@@ -10833,6 +10960,8 @@ static class RgList {
                  csharp ( nl "Console.Write(\"\\x1b[?25l\");" nl (imp "System"))
                  swift3 ( nl "print(\"\\u{1b}[?25l\", terminator: \"\")" nl)
                  swift6 ( nl "print(\"\\u{1b}[?25l\", terminator: \"\")" nl)
+                 dart ( nl "stdout.write(\"\\x1b[?25l\");" nl (imp "dart:io"))
+                 scala ( nl "print(\"\\u001b[?25l\")" nl)
                  * ( nl "process.stdout.write(\"\\x1b[?25l\");" nl)
             }
         }
@@ -10851,6 +10980,8 @@ static class RgList {
                  csharp ( nl "Console.Write(\"\\x1b[?25h\");" nl (imp "System"))
                  swift3 ( nl "print(\"\\u{1b}[?25h\", terminator: \"\")" nl)
                  swift6 ( nl "print(\"\\u{1b}[?25h\", terminator: \"\")" nl)
+                 dart ( nl "stdout.write(\"\\x1b[?25h\");" nl (imp "dart:io"))
+                 scala ( nl "print(\"\\u001b[?25h\")" nl)
                  * ( nl "process.stdout.write(\"\\x1b[?25h\");" nl)
             }
         }
@@ -11092,17 +11223,10 @@ r_key_lock = threading.Lock()
                     (imp "os/exec")
                     (imp "fmt")
                     (imp "runtime")
-                    (imp "syscall")
                     (imp "time")
                     (imp "unsafe")
                     (polyfill "utilities" "
 var r_key_channel chan string
-
-var (
-	msvcrt = syscall.NewLazyDLL(\"msvcrt.dll\")
-	kbhit = msvcrt.NewProc(\"_kbhit\")
-	getch = msvcrt.NewProc(\"_getch\")
-)
 
 var _ = unsafe.Sizeof(0) // suppress unused import
 
@@ -11114,45 +11238,10 @@ func r_setup_raw_mode() {
 }
 
 func r_read_key() string {
-	if runtime.GOOS == \"windows\" {
-		ret, _, _ := kbhit.Call()
-		if ret == 0 {
-			time.Sleep(10 * time.Millisecond)
-			return \"\"
-		}
-		ch, _, _ := getch.Call()
-		if ch == 3 { // Ctrl+C
-			fmt.Print(\"\\x1b[?25h\")
-			os.Exit(0)
-		}
-		if ch == 224 || ch == 0 { // Extended key
-			ch2, _, _ := getch.Call()
-			switch ch2 {
-			case 72:
-				return \"up\"
-			case 80:
-				return \"down\"
-			case 75:
-				return \"left\"
-			case 77:
-				return \"right\"
-			}
-			return \"\"
-		}
-		switch ch {
-		case 8:
-			return \"backspace\"
-		case 9:
-			return \"tab\"
-		case 13:
-			return \"enter\"
-		case 27:
-			return \"escape\"
-		case 32:
-			return \"space\"
-		}
-		return string(rune(ch))
-	}
+	// syscall.NewLazyDLL (msvcrt _kbhit / _getch) exists only in the Windows
+	// build of package syscall, so calling it here made the program fail to
+	// compile everywhere else. Every OS reads stdin; a Windows console in its
+	// default mode delivers a key after Enter.
 	var b []byte = make([]byte, 3)
 	n, err := os.Stdin.Read(b[:1])
 	if err != nil || n == 0 {
@@ -12180,9 +12269,13 @@ static boolean rg_eq(Object a, Object b) {
             templates {
                 es6 ( "ProcessNameRegistry.__singleton().findByPath(" (e 1) ")" )
                 kotlin ( "ProcessNameRegistry.__singleton().findByPath(" (e 1) ")" )
-                swift6 ( "ProcessNameRegistry.__singleton().findByPath(" (e 1) ")" )
-                swift3 ( "ProcessNameRegistry.__singleton().findByPath(" (e 1) ")" )
-                * ( "/* find_process not implemented */" )
+                swift6 ( "ProcessNameRegistry.__singleton().findByPath(path: " (e 1) ")" )
+                swift3 ( "ProcessNameRegistry.__singleton().findByPath(path: " (e 1) ")" )
+                ; findByPath answers an optional, which Go returns as *GoNullable;
+                ; the operator answers the value itself, as on JavaScript (a
+                ; def of the operator boxed the box a second time)
+                go ( "ProcessNameRegistry_static___singleton().findByPath(" (e 1) ").value" )
+                * @macro(true) ("((ProcessNameRegistry.__singleton()).findByPath(" (e 1) "))")
             }
         }
 
@@ -12194,7 +12287,7 @@ static boolean rg_eq(Object a, Object b) {
                 kotlin ( "ProcessRuntime.beginDispatchTurn(" (e 1) ")" )
                 swift6 ( "ProcessRuntime.beginDispatchTurn(root: " (e 1) ")" )
                 swift3 ( "ProcessRuntime.beginDispatchTurn(root: " (e 1) ")" )
-                * ( "/* begin_dispatch_turn not implemented */" )
+                * @macro(true) ("ProcessRuntime.beginDispatchTurn(" (e 1) ")")
             }
         }
 
@@ -12204,7 +12297,7 @@ static boolean rg_eq(Object a, Object b) {
                 kotlin ( "ProcessRuntime.endDispatchTurn(" (e 1) ")" )
                 swift6 ( "ProcessRuntime.endDispatchTurn(root: " (e 1) ")" )
                 swift3 ( "ProcessRuntime.endDispatchTurn(root: " (e 1) ")" )
-                * ( "/* end_dispatch_turn not implemented */" )
+                * @macro(true) ("ProcessRuntime.endDispatchTurn(" (e 1) ")")
             }
         }
 
@@ -12214,7 +12307,7 @@ static boolean rg_eq(Object a, Object b) {
                 kotlin ( "ProcessRuntime.startInstance(" (e 1) ")" )
                 swift6 ( "ProcessRuntime.startInstance(proc: " (e 1) ")" )
                 swift3 ( "ProcessRuntime.startInstance(proc: " (e 1) ")" )
-                * ( "/* proc_start not implemented */" )
+                * @macro(true) ("ProcessRuntime.startInstance(" (e 1) ")")
             }
         }
 
@@ -12224,7 +12317,7 @@ static boolean rg_eq(Object a, Object b) {
                 kotlin ( "ProcessRuntime.stopInstance(" (e 1) ")" )
                 swift6 ( "ProcessRuntime.stopInstance(proc: " (e 1) ")" )
                 swift3 ( "ProcessRuntime.stopInstance(proc: " (e 1) ")" )
-                * ( "/* proc_stop instance not implemented */" )
+                * @macro(true) ("ProcessRuntime.stopInstance(" (e 1) ")")
             }
         }
 
@@ -12234,7 +12327,7 @@ static boolean rg_eq(Object a, Object b) {
                 kotlin ( "ProcessRuntime.stopByProcessId(" (e 1) ")" )
                 swift6 ( "ProcessRuntime.stopByProcessId(" (e 1) ")" )
                 swift3 ( "ProcessRuntime.stopByProcessId(" (e 1) ")" )
-                * ( "/* proc_stop processId not implemented */" )
+                * @macro(true) ("ProcessRuntime.stopByProcessId(" (e 1) ")")
             }
         }
 
@@ -12244,7 +12337,7 @@ static boolean rg_eq(Object a, Object b) {
                 kotlin ( "ProcessRuntime.stopByClassName(" (e 1) ")" )
                 swift6 ( "ProcessRuntime.stopByClassName(" (e 1) ")" )
                 swift3 ( "ProcessRuntime.stopByClassName(" (e 1) ")" )
-                * ( "/* proc_stop class not implemented */" )
+                * @macro(true) ("ProcessRuntime.stopByClassName(" (e 1) ")")
             }
         }
 
@@ -12254,7 +12347,7 @@ static boolean rg_eq(Object a, Object b) {
                 kotlin ( "ProcessRuntime.hibernateInstance(" (e 1) ")" )
                 swift6 ( "ProcessRuntime.hibernateInstance(proc: " (e 1) ")" )
                 swift3 ( "ProcessRuntime.hibernateInstance(proc: " (e 1) ")" )
-                * ( "\"\"" )
+                * @macro(true) ("ProcessRuntime.hibernateInstance(" (e 1) ")")
             }
         }
 
@@ -12264,7 +12357,7 @@ static boolean rg_eq(Object a, Object b) {
                 kotlin ( "ProcessRuntime.wakeupInstance(" (e 1) ", " (e 2) ")" )
                 swift6 ( "ProcessRuntime.wakeupInstance(proc: " (e 1) ", state: " (e 2) ")" )
                 swift3 ( "ProcessRuntime.wakeupInstance(proc: " (e 1) ", state: " (e 2) ")" )
-                * ( "/* proc_wakeup not implemented */" )
+                * @macro(true) ("ProcessRuntime.wakeupInstance(" (e 1) " " (e 2) ")")
             }
         }
 
