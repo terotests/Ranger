@@ -71,6 +71,9 @@ extension CodeNode {
   ; The `spec { … }` tail of a function (verify/FlowVerify.rgr)
   def has_spec_tail@(rare):boolean false
   def specNode@(rare):CodeNode
+  ; a name typed by a `refine` type: its name and value arguments
+  def vf_refine@(rare):string ""
+  def vf_refine_args@(rare):CodeNode
   def paramDesc@(weak optional):RangerAppParamDesc
   def ownParamDesc@(optional):RangerAppParamDesc
   ; The context a node was ANALYSED in. Code generation reads it back

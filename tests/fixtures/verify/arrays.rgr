@@ -1,0 +1,109 @@
+refine Nat :int where (it >= 0)
+refine Index (xs:[int]) :int where (0 <= it) (it < (array_length xs))
+
+class Arr {
+
+  ; the largest element: every index read is proved in bounds
+  sfn maxOf:int (xs:[int]) {
+    def best:int (itemAt xs 0)
+    for xs x:int i {
+      invariant (forall k (0 <= k) (k < i) ((itemAt xs k) <= best))
+      if (x > best) {
+        best = x
+      }
+    }
+    return best
+  } spec {
+    requires ((array_length xs) > 0)
+    ensures (forall k (0 <= k) (k < (array_length xs)) ((itemAt xs k) <= result))
+  }
+
+  ; first index of v, or -1; stops with break
+  sfn indexOf:int (xs:[int] v:int) {
+    def at:int -1
+    for xs x:int i {
+      invariant (at == -1)
+      if (x == v) {
+        at = i
+        break
+      }
+    }
+    return at
+  } spec {
+    ensures ((result == -1) || ((0 <= result) && (result < (array_length xs))))
+    ensures (implies (result >= 0) ((itemAt xs result) == v))
+  }
+
+  ; a refined index needs no check inside
+  sfn get:int (xs:[int] i:Index@(xs)) {
+    return (itemAt xs i)
+  } spec {
+    ensures (result == (itemAt xs i))
+  }
+
+  sfn getWhere:int (xs:[int] i@(where (0 <= i) (i < (array_length xs))):int) {
+    return (itemAt xs i)
+  } spec {
+    ensures true
+  }
+
+  ; the counter stays a Nat
+  sfn countPositive:int (xs:[int]) {
+    def n:Nat 0
+    for xs x:int i {
+      invariant (n <= i)
+      if (x <= 0) {
+        continue
+      }
+      n = n + 1
+    }
+    return n
+  } spec {
+    ensures (0 <= result) (result <= (array_length xs))
+  }
+
+  ; build an array and read back what was pushed
+  sfn squares:[int] (n:int) {
+    def out:[int]
+    def i:int 0
+    while (i < n) {
+      invariant (0 <= i) (i <= n) ((array_length out) == i)
+      decreases (n - i)
+      push out (i * i)
+      i = i + 1
+    }
+    return out
+  } spec {
+    requires (0 <= n) (n <= 1000)
+    ensures ((array_length result) == n)
+  }
+
+  sfn sumTo@(spec):int (n:int) {
+    if (n <= 0) {
+      return 0
+    }
+    return (n + (Arr.sumTo((n - 1))))
+  } spec {
+    decreases n
+  }
+
+  sfn triangle:int (n:int) {
+    def s:int 0
+    def i:int 0
+    while (i < n) {
+      invariant (0 <= i) (i <= n) (s == (Arr.sumTo(i))) (0 <= s) (s <= (1000 * i))
+      decreases (n - i)
+      i = i + 1
+      s = s + i
+    }
+    return s
+  } spec {
+    requires (0 <= n) (n <= 1000)
+    ensures (result == (Arr.sumTo(n)))
+  }
+
+  sfn main:void () {
+    def xs ([] 3 9 4)
+    print ("" + (Arr.maxOf(xs)) + " " + (Arr.indexOf(xs 4)) + " " + (Arr.get(xs 1)) + " " + (Arr.countPositive(xs)) + " " + (array_length (Arr.squares(5))) + " " + (Arr.triangle(4)))
+  }
+}

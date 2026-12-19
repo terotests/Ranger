@@ -1,10 +1,12 @@
 # PLAN: Refinement types and proofs (Z3), checked before lowering
 
-> **Status:** first slice implemented (`-verify`, compiler/verify/FlowVerify.rgr,
-> tests/verify.test.ts): R0 for `spec {}` tails and the loop / `assert` /
-> `assume` statements, R1, R2, and the loop part of R3 (`invariant`,
-> `decreases`). Not yet: `@(where)`, `refine`, arrays, `for`, `break`,
-> `@(spec)` / `@(proof)` functions, integer `@params`. See §11.
+> **Status:** implemented (`-verify`, compiler/verify/FlowVerify.rgr,
+> tests/verify.test.ts): spec tails, loop / `assert` / `assume`
+> statements, arrays with bounds, `for` / `break` / `continue`, `forall` /
+> `exists`, `@(where)`, `refine`, recursive `@(spec)` functions, and the
+> `.rs` forms `#[ranger::spec]` / `ranger::invariant!` (§3). Not yet:
+> `@(proof)` lemmas, integer `@params` / const generics, `[T; N]`, Verus
+> emission on the Rust target, `-spec-runtime`. See §11 and §12.
 >
 > **Goal:** a Ranger program can state what must hold (`i < (len xs)`,
 > `lo <= hi`, `result >= 0`) and the compiler proves it with an SMT solver
@@ -359,7 +361,7 @@ output of every target is the same as for the program without them.
   (assigned locals havocked at the loop head), `decreases` >= 0 and going
   down, `assert`, `idiv` by non-zero, and every `+ - *` within
   ±(2^53 − 1). `for`, `break`, `continue` and `switch` in a spec'd function
-  are refused with a message rather than checked unsoundly.
+  were refused in this first slice (§12 adds `for`, `break`, `continue`).
 - **Encoding.** Forward symbolic execution: one fresh constant per
   assignment, path condition per branch, `ite` merge after `if`. Facts
   start fresh for every function, so an unsatisfiable callee contract
@@ -370,3 +372,40 @@ output of every target is the same as for the program without them.
 - **Errors**, e.g.
   `-verify: sumTo: postcondition of sumTo at the return on line 63 may not
   hold: (result == (idiv (n * (n + 1)) 2))  (counterexample: n = 2)`.
+
+## 12. Second slice (2026-12-19, same PR)
+
+- **Arrays** of `int` / `boolean` are Z3 sequences: `array_length`,
+  `itemAt` (obliged in bounds), `[]` literals, `push`, `set_at` / `set`
+  (an `extract` splice: z3 4.16 has no `seq.update`), `removeLast`
+  (obliged non-empty), `remove_index`, `clear`. An array given to a
+  function without a spec is havocked; a callee that mutates a parameter
+  hands back a fresh array. `a = b` of two array locals is refused
+  (aliasing is not modelled).
+- **`for xs x i`.** The invariant holds with `i` = elements done; inside the
+  body `0 <= i < len` and `x == (itemAt xs i)`. `continue` ends the turn
+  (the invariant is checked there too); every `break` state is merged with
+  the normal exit.
+- **Quantifiers** `(forall k guard… body)` / `(exists k guard… body)`,
+  bounded by their guards.
+- **`@(where p…)`** on a parameter or local and **`refine Name (params)
+  :base where p…`** (`it` is the value): checked at every assignment and at
+  every call for parameters, assumed on entry and after a loop havoc.
+  Without `-verify` a refined type is its base type on every target.
+- **`@(spec)` functions** (`sfn sumTo@(spec):int (n:int) { … } spec {
+  decreases n }`): pure `int` / `boolean` / array valued, written as
+  `define-funs-rec`; a recursive call is obliged to lower `decreases`, and a
+  recursive spec function without `decreases` is an error.
+- **Z3** runs with `-t:10000` per query; an `unknown` is retried without the
+  facts that mention a spec function.
+- **`.rs`.** `#[ranger::spec(requires(a, b), ensures(|r| p),
+  decreases(n))]` becomes the spec tail, `ranger::invariant!`,
+  `decreases!`, `spec_assert!`, `spec_assume!` the loop statements
+  (RustLower). The prelude crate defines them as no-op macros, so rustc
+  builds the same file (tests/fixtures/verify/spec.rs).
+- **Tests:** arrays.rgr (47 obligations, runs the same on es6 / Go / Python
+  / Rust), arrays-refuted.rgr (6 refusals: index out of bounds, broken
+  refinement, refinement at a call, `removeLast` on empty, wrong `forall`
+  invariant, non-decreasing spec recursion), spec.rs (27 obligations) and a
+  broken `ranger::invariant!`.
+

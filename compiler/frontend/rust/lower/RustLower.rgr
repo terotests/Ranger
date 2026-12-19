@@ -665,6 +665,117 @@ class RustLower {
     return true
   }
 
+  ; ------------------------------------------------------------- specs
+
+  ; `a, b(c, d), e` split at the commas outside any bracket
+  sfn splitTop:[string] (s:string) {
+    def parts:[string]
+    def depth:int 0
+    def start:int 0
+    def i:int 0
+    def n:int (strlen s)
+    while (i < n) {
+      def c:string (substring s i (i + 1))
+      if ((c == "(") || (c == "[") || (c == "{")) {
+        depth = depth + 1
+      }
+      if ((c == ")") || (c == "]") || (c == "}")) {
+        depth = depth - 1
+      }
+      if ((c == ",") && (depth == 0)) {
+        def piece:string (trim (substring s start i))
+        if (piece != "") {
+          push parts piece
+        }
+        start = i + 1
+      }
+      i = i + 1
+    }
+    def last:string (trim (substring s start n))
+    if (last != "") {
+      push parts last
+    }
+    return parts
+  }
+
+  ; One Rust expression of a spec, as Ranger text. Specs are pure: a lowering
+  ; that needs statements ahead of the expression is refused.
+  fn specExpr:string (text:string at:RustNode expect:RsType) {
+    def p:RustParser (new RustParser(text))
+    def e:RustNode (p.parseExpr())
+    if (((array_length p.errors) > 0) || (false == (p.atEnd()))) {
+      this.err(at (("the spec expression `" + text) + "` does not parse"))
+      return "true"
+    }
+    def saveOut:RustOut out
+    out = (new RustOut())
+    def v:RsExpr (this.lowerExpr(e expect))
+    def extra:int (array_length out.lines)
+    out = saveOut
+    if (extra > 0) {
+      this.err(at (("the spec expression `" + text) + "` is not a plain expression"))
+      return "true"
+    }
+    return v.code
+  }
+
+  ; `#[ranger::spec(requires(a, b), ensures(|r| c), decreases(n))]` on a
+  ; fn: the Ranger `spec { … }` tail (docs/plans/PLAN_REFINEMENT_TYPES.md §3),
+  ; checked by -verify. Lowered after the body, with the parameters in scope.
+  fn specTail:string (n:RustNode ret:RsType) {
+    def lines:[string]
+    for n.attrs a:RustNode ai {
+      if ((a.name != "ranger::spec") && (a.name != "spec")) {
+        continue
+      }
+      def inner:string (trim a.value)
+      if ((strlen inner) >= 2) {
+        inner = (substring inner 1 ((strlen inner) - 1))
+      }
+      def clauses:[string] (RustLower.splitTop(inner))
+      for clauses cl:string ci {
+        def op:int (indexOf cl "(")
+        if ((op < 0) || ((substring cl ((strlen cl) - 1) (strlen cl)) != ")")) {
+          this.err(a (("`" + cl) + "` in #[ranger::spec] is not requires(…), ensures(…) or decreases(…)"))
+          continue
+        }
+        def kind:string (trim (substring cl 0 op))
+        def body:string (substring cl (op + 1) ((strlen cl) - 1))
+        if ((kind != "requires") && (kind != "ensures") && (kind != "decreases")) {
+          this.err(a (("`" + kind) + "` in #[ranger::spec] is not requires, ensures or decreases"))
+          continue
+        }
+        def exprs:[string] (RustLower.splitTop(body))
+        def texts:[string]
+        for exprs ex:string ei {
+          def src:string ex
+          this.pushScope()
+          if ((kind == "ensures") && (startsWith src "|")) {
+            ; `|r| …`: r is the result
+            def afterBar:string (substring src 1 (strlen src))
+            def close:int ((indexOf afterBar "|") + 1)
+            if (close > 0) {
+              def rn:string (trim (substring src 1 close))
+              this.alias(rn "result" ret)
+              src = (trim (substring src (close + 1) (strlen src)))
+            }
+          }
+          def want:RsType (RsType.mk("bool"))
+          if (kind == "decreases") {
+            want = (RsType.mk("unknown"))
+          }
+          push texts (this.specExpr(src a want))
+          this.popScope()
+        }
+        push lines ((("    " + kind) + " ") + (join texts " "))
+      }
+    }
+    if ((array_length lines) == 0) {
+      return ""
+    }
+    return ((" spec {\n" + (join lines "\n")) + "\n  }")
+  }
+
   sfn targetAlias:string (t:string) {
     if ((t == "js") || (t == "javascript")) {
       return "es6"
@@ -4867,7 +4978,11 @@ class RustLower {
     if ((fnNameOverride == "") && (f.fromTrait == "") && (false == isFmt) && (!null? f.node)) {
       fnDoc = (this.docTail((unwrap f.node) "  "))
     }
-    push lines ("  }" + fnDoc)
+    def specT:string ""
+    if ((fnNameOverride == "") && (false == isFmt) && (!null? f.node)) {
+      specT = (this.specTail((unwrap f.node) fret))
+    }
+    push lines (("  }" + specT) + fnDoc)
     return (join lines "\n")
   }
 
@@ -12099,6 +12214,34 @@ class RustLower {
         ; stderr is not part of what the parity tests compare
         out.line(("rs_eprint " + text))
       }
+      return true
+    }
+    ; `ranger::invariant!(a, b)`, `ranger::decreases!(n - i)`,
+    ; `ranger::spec_assert!(p)`, `ranger::spec_assume!(p)`: the -verify
+    ; statements; the prelude's macros expand to nothing for rustc
+    if ((name == "ranger::invariant") || (name == "ranger::decreases") || (name == "ranger::spec_assert") || (name == "ranger::spec_assume")) {
+      def word:string (substring name 8 (strlen name))
+      if (word == "spec_assert") {
+        word = "assert"
+      }
+      if (word == "spec_assume") {
+        word = "assume"
+      }
+      def want:RsType (RsType.mk("bool"))
+      if (word == "decreases") {
+        want = (RsType.mk("unknown"))
+      }
+      ; a path macro's arguments are kept as text: parse them here
+      def inner:string (trim m.value)
+      if ((startsWith inner "(") || (startsWith inner "[") || (startsWith inner "{")) {
+        inner = (substring inner 1 ((strlen inner) - 1))
+      }
+      def texts:[string]
+      def args:[string] (RustLower.splitTop(inner))
+      for args ax:string ki {
+        push texts (this.specExpr(ax m want))
+      }
+      out.line(((word + " ") + (join texts " ")))
       return true
     }
     if ((name == "assert") || (name == "debug_assert")) {

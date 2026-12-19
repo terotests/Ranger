@@ -185,3 +185,19 @@ pub fn target(attr: TokenStream, item: TokenStream) -> TokenStream {
         TokenStream::new()
     }
 }
+
+/// A `-verify` contract: `#[ranger::spec(requires(a), ensures(|r| b),
+/// decreases(n))]` (docs/plans/PLAN_REFINEMENT_TYPES.md §3). Ranger reads it
+/// as the function's `spec { … }` tail and proves it with Z3; rustc builds
+/// the function as it is.
+#[proc_macro_attribute]
+pub fn spec(_attr: TokenStream, item: TokenStream) -> TokenStream {
+    item
+}
+
+/// A refinement on a type alias: `#[ranger::refine(it >= 0)] type Nat = i64;`
+/// (read by Ranger, a plain alias for rustc).
+#[proc_macro_attribute]
+pub fn refine(_attr: TokenStream, item: TokenStream) -> TokenStream {
+    item
+}

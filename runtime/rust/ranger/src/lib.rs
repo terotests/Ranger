@@ -16,7 +16,11 @@
 //   `to_json` / `from_json` with `json`, `target` keeps an item only for the
 //   Rust target);
 // - `import_rgr!`, which includes the Rust module `rgrc` writes for a `.rgr`
-//   file (stage R6), `native!` and `tree!` (stage R7).
+//   file (stage R6), `native!` and `tree!` (stage R7);
+// - the `-verify` specs `#[ranger::spec]`, `#[ranger::refine]`,
+//   `invariant!`, `decreases!`, `spec_assert!`, `spec_assume!`
+//   (docs/plans/PLAN_REFINEMENT_TYPES.md §3): Ranger proves them, rustc
+//   builds the code without them.
 
 pub mod build;
 pub mod cell;
@@ -24,7 +28,7 @@ pub mod json;
 pub mod map;
 pub mod ops;
 
-pub use ranger_macros::{doc, fields, late, serialize, target, weak};
+pub use ranger_macros::{doc, fields, late, refine, serialize, spec, target, weak};
 
 /// `ranger::import_rgr!("legacy")` includes `$OUT_DIR/legacy.rs`, written by
 /// the crate's `build.rs` with `rgrc -l=rust legacy.rgr`. Ranger reads the
@@ -94,6 +98,31 @@ macro_rules! __tree_list {
     ([$($acc:tt)*] $t:ident { $($inner:tt)* } $(, $($rest:tt)*)?) => {
         $crate::__tree_list!([$($acc)* $crate::tree!($t { $($inner)* }),] $($($rest)*)?)
     };
+}
+
+/// `ranger::invariant!(a, b)`: loop invariants for `-verify`; nothing for
+/// rustc.
+#[macro_export]
+macro_rules! invariant {
+    ($($t:tt)*) => {};
+}
+
+/// `ranger::decreases!(n - i)`: the loop's termination measure for `-verify`.
+#[macro_export]
+macro_rules! decreases {
+    ($($t:tt)*) => {};
+}
+
+/// `ranger::spec_assert!(p)`: a claim `-verify` proves; nothing at run time.
+#[macro_export]
+macro_rules! spec_assert {
+    ($($t:tt)*) => {};
+}
+
+/// `ranger::spec_assume!(p)`: a fact `-verify` takes as given.
+#[macro_export]
+macro_rules! spec_assume {
+    ($($t:tt)*) => {};
 }
 
 pub mod prelude {
