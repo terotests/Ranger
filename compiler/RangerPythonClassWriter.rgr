@@ -1033,7 +1033,16 @@ class RangerPythonClassWriter {
     }
   }
 
+  fn processMemberSep:string () {
+    return "."
+  }
+  fn processSelfRef:string () {
+    return "self"
+  }
   fn writeNewCall:void (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
+    if (this.tryWriteProcessNewCall(node ctx wr)) {
+      return
+    }
     if node.hasNewOper {
       def cl:RangerAppClassDesc (unwrap node.clDesc)
       def fc:CodeNode (node.getSecond())

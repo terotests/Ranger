@@ -827,7 +827,16 @@ fn EncodeString:string (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) 
       }
     }
   }
+  fn processMemberSep:string () {
+    return "->"
+  }
+  fn processSelfRef:string () {
+    return "$this"
+  }
   fn writeNewCall:void (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
+    if (this.tryWriteProcessNewCall(node ctx wr)) {
+      return
+    }
     if node.hasNewOper {
       def cl:RangerAppClassDesc node.clDesc
       def fc:CodeNode (node.getSecond())
@@ -965,6 +974,37 @@ fn EncodeString:string (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) 
     wr.newline()
     wr.indent(-1)
     wr.out("}" true)
+    ; The accessor of a @singleton(true) class: call sites already write
+    ; `ClassName::__singleton()`, and PHP had no definition to answer them.
+    ; First-call constructor arguments win, as on every other target.
+    if (cl.isSingletonClass()) {
+      wr.out("private static $__singleton_instance = null;" true)
+      wr.out("public static function __singleton(" false)
+      def sgArgs:[string]
+      if cl.has_constructor {
+        def sgc@(optional):RangerAppFunctionDesc cl.constructor_fn
+        if (!null? sgc) {
+          def sgcF:RangerAppFunctionDesc (unwrap sgc)
+          this.writeArgsDef(sgcF ctx wr)
+          for sgcF.params sgArg:RangerAppParamDesc sgi {
+            if (sgArg.nameNode.hasFlag("keyword")) {
+              continue
+            }
+            push sgArgs ("$" + sgArg.compiledName)
+          }
+        }
+      }
+      wr.out(") {" true)
+      wr.indent(1)
+      wr.out("if (self::$__singleton_instance === null) {" true)
+      wr.indent(1)
+      wr.out((("self::$__singleton_instance = new " + cl.name) + "(" + (join sgArgs ", ") + ");") true)
+      wr.indent(-1)
+      wr.out("}" true)
+      wr.out("return self::$__singleton_instance;" true)
+      wr.indent(-1)
+      wr.out("}" true)
+    }
     for cl.static_methods variant:RangerAppFunctionDesc i {
       def variantName:CodeNode (unwrap variant.nameNode)
       if (variantName.hasFlag("main")) {

@@ -86,6 +86,31 @@ class RangerProcessClass {
     wr.indent(-1)
     wr.out("}" , true)
 
+    ; `new X()` of a process on targets without an inline block expression
+    ; (Java, C#, Dart, Python, PHP, Go, C++, Rust) is written as
+    ; `(new X()).__rangerAdoptRoot()` or `.__rangerAdoptChild(this)`: one
+    ; method call, which every writer spells.
+    wr.out("fn __rangerAdoptRoot:" + cl.name + " () {" , true)
+    wr.indent(1)
+    wr.out("this.__rangerRegisterRoot()" , true)
+    wr.out("return this" , true)
+    wr.indent(-1)
+    wr.out("}" , true)
+    wr.out("fn __rangerAdoptChild:" + cl.name + " (parent:RangerProcessBase) {" , true)
+    wr.indent(1)
+    wr.out("if (parent.__rangerId != 0) {" , true)
+    wr.indent(1)
+    wr.out("this.__rangerRegisterChild(parent)" , true)
+    wr.indent(-1)
+    wr.out("} {" , true)
+    wr.indent(1)
+    wr.out("this.__rangerRegisterRoot()" , true)
+    wr.indent(-1)
+    wr.out("}" , true)
+    wr.out("return this" , true)
+    wr.indent(-1)
+    wr.out("}" , true)
+
     wr.out("fn __rangerUnregister:void () {" , true)
     wr.indent(1)
     wr.out("this.__rangerId = 0" , true)
