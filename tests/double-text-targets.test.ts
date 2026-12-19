@@ -6,10 +6,10 @@ import { fileURLToPath } from "url";
 import { compileRangerWithFlags } from "./helpers/compiler";
 
 // A double printed as text must read the same on every target. Each language's
-// own formatter disagrees (Python and Rust write inf, Go +Inf, PHP INF, Java
-// 3.0), so to_string, double2str and string `+` go through one helper per
-// target that writes what JavaScript writes. Targets whose toolchain is not
-// installed are skipped.
+// own formatter disagrees (Python and Rust write inf, Go +Inf, PHP INF; Java,
+// Kotlin, Dart, Swift and Scala write 3.0), so to_string, double2str and
+// string `+` go through one helper per target that writes what JavaScript
+// writes. Targets whose toolchain is not installed are skipped.
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.join(__dirname, ".output-double-text");
@@ -85,4 +85,29 @@ describe("double to text agrees with JavaScript", () => {
     run("javac", files, d);
     expect(run("java", ["-cp", ".", "double_text"], d)).toBe(EXPECTED);
   }, 120_000);
+
+  it.skipIf(!has("kotlinc", ["-version"]))("kotlin", () => {
+    const d = build("kotlin");
+    run("kotlinc", ["double_text.kt", "-include-runtime", "-d", "double_text.jar"], d);
+    expect(run("java", ["-jar", "double_text.jar"], d)).toBe(EXPECTED);
+  }, 300_000);
+
+  it.skipIf(!has("dart"))("dart", () => {
+    const d = build("dart");
+    expect(run("dart", ["run", "double_text.dart"], d)).toBe(EXPECTED);
+  }, 120_000);
+
+  it.skipIf(!has("swiftc", ["-version"]))("swift", () => {
+    const d = build("swift6");
+    run("swiftc", ["-o", "double_text", "double_text.swift"], d);
+    expect(run("./double_text", [], d)).toBe(EXPECTED);
+  }, 300_000);
+
+  it.skipIf(!has("scalac", ["-version"]))("scala", () => {
+    const d = build("scala");
+    run("scalac", ["-d", ".", "double_text.scala"], d);
+    const obj = /^object (\w+) extends App/m.exec(fs.readFileSync(path.join(d, "double_text.scala"), "utf8"));
+    expect(obj).not.toBeNull();
+    expect(run("scala", ["-cp", ".", obj![1]], d)).toBe(EXPECTED);
+  }, 300_000);
 });

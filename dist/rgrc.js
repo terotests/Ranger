@@ -52004,7 +52004,12 @@ class RangerCSharpClassWriter  extends RangerGenericClassWriter {
         continue;
       }
       if ( variantName.hasFlag("main") ) {
-        wr.out("static void Main( string [] args ) {", true);
+        if ( cl.name == "Main" ) {
+          wr.out("static class __RangerEntry { static void Main( string [] args ) { __RangerMain(args); } }", true);
+          wr.out("static void __RangerMain( string [] args ) {", true);
+        } else {
+          wr.out("static void Main( string [] args ) {", true);
+        }
       } else {
         if ( variant.has_doc ) {
           const sDocWr = new RangerDocCommentWriter();
@@ -53193,7 +53198,7 @@ class RangerScalaClassWriter  extends RangerGenericClassWriter {
     let b_had_app = false;
     let app_obj;
     operatorsOf.forEach_24(cl.static_methods, ((item, index) => { 
-      if ( item.name != "main" ) {
+      if ( item.name != "main" && item.nameNode.hasFlag("main") == false ) {
         b_has_non_main_static = true;
       } else {
         b_had_app = true;

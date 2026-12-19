@@ -4503,6 +4503,7 @@ func r_double_to_string(v float64) string {
 func r_double_to_string(_ v: Double) -> String {
     if v.isNaN { return \"NaN\" }
     if v.isInfinite { return v > 0 ? \"Infinity\" : \"-Infinity\" }
+    if abs(v) < 9007199254740992.0 && v == Double(Int64(v)) { return String(Int64(v)) }
     return String(v)
 }
 ") )
@@ -4511,11 +4512,29 @@ func r_double_to_string(_ v: Double) -> String {
 func r_double_to_string(_ v: Double) -> String {
     if v.isNaN { return \"NaN\" }
     if v.isInfinite { return v > 0 ? \"Infinity\" : \"-Infinity\" }
+    if abs(v) < 9007199254740992.0 && v == Double(Int64(v)) { return String(Int64(v)) }
     return String(v)
 }
 ") )
-                    kotlin ( (e 1) " + (" (e 2) ").toString()" )
-                    dart ( (e 1) " + (" (e 2) ").toString()" )
+                    kotlin ( (e 1) " + " "r_double_to_string(" (e 2) ")"
+(create_polyfill "
+fun r_double_to_string(v: Double): String {
+    if (v.isNaN()) return \"NaN\"
+    if (v.isInfinite()) return if (v > 0) \"Infinity\" else \"-Infinity\"
+    if (v == Math.rint(v) && Math.abs(v) < 9007199254740992.0) return v.toLong().toString()
+    return v.toString()
+}
+") )
+                    dart ( (e 1) " + " "r_double_to_string(" (e 2) ")"
+(create_polyfill "
+String r_double_to_string(num n) {
+  final double v = n.toDouble();
+  if (v.isNaN) return \"NaN\";
+  if (v.isInfinite) return v > 0 ? \"Infinity\" : \"-Infinity\";
+  if (v == v.roundToDouble() && v.abs() < 9007199254740992.0) return v.toInt().toString();
+  return v.toString();
+}
+") )
                     cpp ( (e 1) " + " "r_double_to_string(" (e 2) ")"
 (imp "<sstream>") (imp "<iomanip>") (imp "<string>") (imp "<cstdlib>")
 (create_polyfill "
@@ -4568,6 +4587,15 @@ def r_double_to_string(v):
         }
         return String.valueOf(v);
     }
+") )
+                    scala ( (e 1) " + " "r_double_to_string(" (e 2) ")"
+(create_polyfill "
+def r_double_to_string(v: Double): String = {
+  if (v.isNaN) return \"NaN\"
+  if (v.isInfinite) return (if (v > 0) \"Infinity\" else \"-Infinity\")
+  if (v == Math.rint(v) && Math.abs(v) < 9007199254740992.0) return v.toLong.toString
+  v.toString
+}
 ") )
                     * ( (e 1) " + " (e 2) )
                 }
@@ -4759,6 +4787,7 @@ def rg_idiv(a, b):
 func r_double_to_string(_ v: Double) -> String {
     if v.isNaN { return \"NaN\" }
     if v.isInfinite { return v > 0 ? \"Infinity\" : \"-Infinity\" }
+    if abs(v) < 9007199254740992.0 && v == Double(Int64(v)) { return String(Int64(v)) }
     return String(v)
 }
 ") )
@@ -4767,11 +4796,29 @@ func r_double_to_string(_ v: Double) -> String {
 func r_double_to_string(_ v: Double) -> String {
     if v.isNaN { return \"NaN\" }
     if v.isInfinite { return v > 0 ? \"Infinity\" : \"-Infinity\" }
+    if abs(v) < 9007199254740992.0 && v == Double(Int64(v)) { return String(Int64(v)) }
     return String(v)
 }
 ") )
-                    kotlin ( "(" (e 1) ").toString() + " (e 2) )
-                    dart ( "(" (e 1) ").toString() + " (e 2) )
+                    kotlin ( "r_double_to_string(" (e 1) ") " "+ " (e 2)
+(create_polyfill "
+fun r_double_to_string(v: Double): String {
+    if (v.isNaN()) return \"NaN\"
+    if (v.isInfinite()) return if (v > 0) \"Infinity\" else \"-Infinity\"
+    if (v == Math.rint(v) && Math.abs(v) < 9007199254740992.0) return v.toLong().toString()
+    return v.toString()
+}
+") )
+                    dart ( "r_double_to_string(" (e 1) ") " "+ " (e 2)
+(create_polyfill "
+String r_double_to_string(num n) {
+  final double v = n.toDouble();
+  if (v.isNaN) return \"NaN\";
+  if (v.isInfinite) return v > 0 ? \"Infinity\" : \"-Infinity\";
+  if (v == v.roundToDouble() && v.abs() < 9007199254740992.0) return v.toInt().toString();
+  return v.toString();
+}
+") )
                     go ( "r_double_to_string(" (e 1) ") " "+ " (e 2)
 (imp "strconv") (imp "math")
 (create_polyfill "
@@ -4852,6 +4899,15 @@ fn r_double_to_string(v: f64) -> String {
         }
         return String.valueOf(v);
     }
+") )
+                    scala ( "r_double_to_string(" (e 1) ") " "+ " (e 2)
+(create_polyfill "
+def r_double_to_string(v: Double): String = {
+  if (v.isNaN) return \"NaN\"
+  if (v.isInfinite) return (if (v > 0) \"Infinity\" else \"-Infinity\")
+  if (v == Math.rint(v) && Math.abs(v) < 9007199254740992.0) return v.toLong.toString
+  v.toString
+}
 ") )
                     * ( (e 1) " + " (e 2) )
                 }
@@ -8841,7 +8897,34 @@ function r_double_to_string($v) {
   return strval($v);
 }
 ') )
-                scala ( "(" (e 1) ".toString)")
+                scala ( "r_double_to_string(" (e 1) ")"
+(create_polyfill "
+def r_double_to_string(v: Double): String = {
+  if (v.isNaN) return \"NaN\"
+  if (v.isInfinite) return (if (v > 0) \"Infinity\" else \"-Infinity\")
+  if (v == Math.rint(v) && Math.abs(v) < 9007199254740992.0) return v.toLong.toString
+  v.toString
+}
+"))
+                kotlin ( "r_double_to_string(" (e 1) ")"
+(create_polyfill "
+fun r_double_to_string(v: Double): String {
+    if (v.isNaN()) return \"NaN\"
+    if (v.isInfinite()) return if (v > 0) \"Infinity\" else \"-Infinity\"
+    if (v == Math.rint(v) && Math.abs(v) < 9007199254740992.0) return v.toLong().toString()
+    return v.toString()
+}
+"))
+                dart ( "r_double_to_string(" (e 1) ")"
+(create_polyfill "
+String r_double_to_string(num n) {
+  final double v = n.toDouble();
+  if (v.isNaN) return \"NaN\";
+  if (v.isInfinite) return v > 0 ? \"Infinity\" : \"-Infinity\";
+  if (v == v.roundToDouble() && v.abs() < 9007199254740992.0) return v.toInt().toString();
+  return v.toString();
+}
+"))
                 go ( "r_double_to_string(" (e 1) ")"
 (imp "strconv") (imp "math")
 (create_polyfill "
@@ -8863,6 +8946,7 @@ func r_double_to_string(v float64) string {
 func r_double_to_string(_ v: Double) -> String {
     if v.isNaN { return \"NaN\" }
     if v.isInfinite { return v > 0 ? \"Infinity\" : \"-Infinity\" }
+    if abs(v) < 9007199254740992.0 && v == Double(Int64(v)) { return String(Int64(v)) }
     return String(v)
 }
 ") )
@@ -8871,6 +8955,7 @@ func r_double_to_string(_ v: Double) -> String {
 func r_double_to_string(_ v: Double) -> String {
     if v.isNaN { return \"NaN\" }
     if v.isInfinite { return v > 0 ? \"Infinity\" : \"-Infinity\" }
+    if abs(v) < 9007199254740992.0 && v == Double(Int64(v)) { return String(Int64(v)) }
     return String(v)
 }
 ") )
@@ -8951,7 +9036,34 @@ function r_double_to_string($v) {
   return strval($v);
 }
 '))
-                scala ( "(" (e 1) ".toString)")
+                scala ( "r_double_to_string(" (e 1) ")"
+(create_polyfill "
+def r_double_to_string(v: Double): String = {
+  if (v.isNaN) return \"NaN\"
+  if (v.isInfinite) return (if (v > 0) \"Infinity\" else \"-Infinity\")
+  if (v == Math.rint(v) && Math.abs(v) < 9007199254740992.0) return v.toLong.toString
+  v.toString
+}
+"))
+                kotlin ( "r_double_to_string(" (e 1) ")"
+(create_polyfill "
+fun r_double_to_string(v: Double): String {
+    if (v.isNaN()) return \"NaN\"
+    if (v.isInfinite()) return if (v > 0) \"Infinity\" else \"-Infinity\"
+    if (v == Math.rint(v) && Math.abs(v) < 9007199254740992.0) return v.toLong().toString()
+    return v.toString()
+}
+"))
+                dart ( "r_double_to_string(" (e 1) ")"
+(create_polyfill "
+String r_double_to_string(num n) {
+  final double v = n.toDouble();
+  if (v.isNaN) return \"NaN\";
+  if (v.isInfinite) return v > 0 ? \"Infinity\" : \"-Infinity\";
+  if (v == v.roundToDouble() && v.abs() < 9007199254740992.0) return v.toInt().toString();
+  return v.toString();
+}
+"))
                 ; FormatFloat writes +Inf / -Inf; JavaScript's spelling is used on
                 ; every target.
                 go ("r_double_to_string(" (e 1) ")" (imp "strconv") (imp "math")
@@ -8974,6 +9086,7 @@ func r_double_to_string(v float64) string {
 func r_double_to_string(_ v: Double) -> String {
     if v.isNaN { return \"NaN\" }
     if v.isInfinite { return v > 0 ? \"Infinity\" : \"-Infinity\" }
+    if abs(v) < 9007199254740992.0 && v == Double(Int64(v)) { return String(Int64(v)) }
     return String(v)
 }
 "))
@@ -8982,6 +9095,7 @@ func r_double_to_string(_ v: Double) -> String {
 func r_double_to_string(_ v: Double) -> String {
     if v.isNaN { return \"NaN\" }
     if v.isInfinite { return v > 0 ? \"Infinity\" : \"-Infinity\" }
+    if abs(v) < 9007199254740992.0 && v == Double(Int64(v)) { return String(Int64(v)) }
     return String(v)
 }
 "))
@@ -9095,7 +9209,7 @@ static Integer _getIntegerOrNull ( String str ) {
 "
 )                    
                 )
-                go ("r_str_2_i64(" (e 1) ")"
+                go ("r_str_2_i64(" (e 1) ")" (imp "strconv")
 
 (create_polyfill
 "
@@ -12180,8 +12294,8 @@ static boolean rg_eq(Object a, Object b) {
             templates {
                 es6 ( "ProcessNameRegistry.__singleton().findByPath(" (e 1) ")" )
                 kotlin ( "ProcessNameRegistry.__singleton().findByPath(" (e 1) ")" )
-                swift6 ( "ProcessNameRegistry.__singleton().findByPath(" (e 1) ")" )
-                swift3 ( "ProcessNameRegistry.__singleton().findByPath(" (e 1) ")" )
+                swift6 ( "ProcessNameRegistry.__singleton().findByPath(path: " (e 1) ")" )
+                swift3 ( "ProcessNameRegistry.__singleton().findByPath(path: " (e 1) ")" )
                 * ( "/* find_process not implemented */" )
             }
         }

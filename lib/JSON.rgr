@@ -389,7 +389,7 @@ inline std::string rg_json_arr_to_string(const rg_json_arr& a) { std::string out
                 "console.log(JSON.stringify(" (e 1) "));" nl
             )
             java7 @macro(true) ("print (to_string " (e 1) " )")
-            python ( "print(json.dumps(" (e 1) "))" (imp "json") )
+            python ( "print(json.dumps(" (e 1) ", separators=(\",\", \":\"), ensure_ascii=False))" (imp "json") )
             rust @macro(true) ("print (to_string " (e 1) " )")
         }
     }
@@ -4417,8 +4417,8 @@ inline rg_json_obj rg_json_parse_obj(const std::string& s) {
             es6 ( 
                 "JSON.parse(" (e 1) ")"
             )
-            swift3 ( 'try JSONSerialization.jsonObject(with: ' (e 1) ', options:[]) as! [String:Any]' (imp 'Foundation') )
-            swift6 ( 'try JSONSerialization.jsonObject(with: ' (e 1) ', options:[]) as! [String:Any]' (imp 'Foundation') )
+            swift3 ( 'try JSONSerialization.jsonObject(with: Data((' (e 1) ').utf8), options:[]) as! [String:Any]' (imp 'Foundation') )
+            swift6 ( 'try JSONSerialization.jsonObject(with: Data((' (e 1) ').utf8), options:[]) as! [String:Any]' (imp 'Foundation') )
             java7 ("new JSONObject(" (e 1) ")")
             kotlin ("JSONObject(" (e 1) ")")
             go ( "__r_json_to_interface(" (e 1) ")" (imp "encoding/json")
@@ -4865,7 +4865,7 @@ func __toJSONData ( data interface{} ) string {
 ")
             )
             php ( "json_encode(" (e 1) ")")
-            python ( "json.dumps(" (e 1) ")" (imp "json") )
+            python ( "json.dumps(" (e 1) ", separators=(\",\", \":\"), ensure_ascii=False)" (imp "json") )
             rust ( "r_json_to_string(&RJson::Obj(" (e 1) ".clone()))"
 (create_polyfill "
 #[derive(Clone, Debug, PartialEq)]
@@ -5232,7 +5232,7 @@ func __toJSONData ( data interface{} ) string {
 ")
             )
             php ( "json_encode(" (e 1) ")")
-            python ( "json.dumps(" (e 1) ")" (imp "json") )
+            python ( "json.dumps(" (e 1) ", separators=(\",\", \":\"), ensure_ascii=False)" (imp "json") )
             rust ( "r_json_to_string(&RJson::Arr(" (e 1) ".clone()))"
 (create_polyfill "
 #[derive(Clone, Debug, PartialEq)]

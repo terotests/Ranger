@@ -11,16 +11,17 @@ Swift 3 (superseded by the Swift 6 writer). Same pipeline as `rgrc`, with exampl
 The examples cover hello/infix/optionals, the `shape` / `case` / `group` closed variant
 families, and the `@process` runtime. A target that genuinely cannot build an example is
 disabled in the picker with the reason on hover, rather than dropping compiler errors in
-the output pane — Scala, for instance, cannot compile `RangerProcess.rgr`.
+the output pane. The `@process` examples run on JavaScript, TypeScript, Kotlin and Swift
+only: the other writers have no process runtime yet.
 
 The **Rust:** examples are strict Rust modules (`.rs`, see
 [`docs/plans/PLAN_RUST_SYNTAX.md`](../docs/plans/PLAN_RUST_SYNTAX.md)): valid Rust that the
 same compiler lowers to Ranger and writes for the other targets. They are the fixtures
 `tests/fixtures/rust_strict/ex_*.rs`, whose output on JavaScript, Python, Go, C++, Java,
-Kotlin, C#, Dart, Scala and PHP is checked against the rustc build by
-`tests/rust-strict.test.ts`. The Rust target shows the module as written. Swift is disabled
-for these examples: the Rust-syntax runtime (`lib/rust/RsPrelude.rgr`) has no Swift
-templates yet.
+Kotlin, C#, Dart and PHP is checked against the rustc build by
+`tests/rust-strict.test.ts`. The Rust target shows the module as written. Swift and Scala
+are disabled for these examples: the Rust-syntax runtime (`lib/rust/RsPrelude.rgr`) has no
+Swift templates, and no Scala templates for its buffer operations, yet.
 
 The picker state is in the URL: `?example=shape-value&lang=rust`.
 

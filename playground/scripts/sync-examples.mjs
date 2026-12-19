@@ -27,6 +27,8 @@ const RUST_ONLY_TARGETS = {
   swift6:
     "lib/rust/RsPrelude.rgr has no Swift templates yet; Rust-syntax modules " +
     "run on every other target",
+  scala:
+    "lib/rust/RsPrelude.rgr has no Scala templates for its buffer operations yet",
 };
 
 const RUST_EXAMPLES = [
@@ -80,8 +82,23 @@ const RUST_EXAMPLES = [
   },
 ];
 
+/**
+ * The @process runtime is written for JavaScript, Kotlin and Swift. The other
+ * writers emit JavaScript-only code for proc_start (Java, Dart, C#), a stub
+ * (Python), or a registry that does not compile (Go, C++, Rust, PHP), so the
+ * playground disables them instead of showing output that does not run.
+ */
+const PROCESS_MISSING = "the @process runtime is not written for this target yet";
 const NO_SCALA_PROCESS = {
   scala: "Scala output cannot compile RangerProcess.rgr (for-loop with continue)",
+  python: PROCESS_MISSING,
+  go: PROCESS_MISSING,
+  rust: PROCESS_MISSING,
+  cpp: PROCESS_MISSING,
+  csharp: PROCESS_MISSING,
+  java7: PROCESS_MISSING,
+  dart: PROCESS_MISSING,
+  php: PROCESS_MISSING,
 };
 
 export const EXAMPLES = [
