@@ -1,6 +1,10 @@
 # PLAN: Refinement types and proofs (Z3), checked before lowering
 
-> **Status:** design, nothing implemented. Stage R0 is the first step.
+> **Status:** first slice implemented (`-verify`, compiler/verify/FlowVerify.rgr,
+> tests/verify.test.ts): R0 for `spec {}` tails and the loop / `assert` /
+> `assume` statements, R1, R2, and the loop part of R3 (`invariant`,
+> `decreases`). Not yet: `@(where)`, `refine`, arrays, `for`, `break`,
+> `@(spec)` / `@(proof)` functions, integer `@params`. See §11.
 >
 > **Goal:** a Ranger program can state what must hold (`i < (len xs)`,
 > `lo <= hi`, `result >= 0`) and the compiler proves it with an SMT solver
@@ -55,7 +59,7 @@ fn clamp:int (v:int lo:int hi:int) {
 } spec {
   requires (lo <= hi)
   ensures (lo <= result) (result <= hi)
-  ensures (((lo <= v) && (v <= hi)) ==> (result == v))
+  ensures (implies ((lo <= v) && (v <= hi)) (result == v))
 }
 ```
 
@@ -332,3 +336,37 @@ loops over arrays. All of it: ~3–4 months.
    main target.
 4. Floats: keep uninterpreted until a real use case (EVG layout math) needs
    real arithmetic or IEEE (`FP` theory is slow).
+
+## 11. What the first slice does (2026-12-19)
+
+`node dist/rgrc.js -verify -l=<any> file.rgr` proves every function that has
+a `spec { … }` tail; without `-verify` the specs are only taken off, so the
+output of every target is the same as for the program without them.
+
+- **Where.** `FlowCollect.CollectMethods` → `VerifySpecs`, right after the
+  `doc` tails come off and before shapes, trees, templates and type
+  checking. The checker reads declared types (`int`, `boolean`) from the
+  tree, so it does not need the type checker yet; anything of another type
+  is a value it knows nothing about (sound: never assumed to be anything).
+- **Spec language.** `requires`, `ensures` (with `result`, `(old x)`),
+  `decreases` on the function is parsed but not checked yet; in the body
+  `invariant`, `decreases`, `assert`, `assume`. Expressions: int and
+  boolean literals and locals, `+ - *`, `idiv`, comparisons, `&& || !`,
+  `(? c a b)`, `(implies p q)` (`==>` does not tokenize as one operator),
+  calls to other functions with a spec.
+- **Checks.** Callee `requires` at each call (its `ensures` assumed after),
+  `ensures` at each `return`, invariants on entry and after one turn
+  (assigned locals havocked at the loop head), `decreases` >= 0 and going
+  down, `assert`, `idiv` by non-zero, and every `+ - *` within
+  ±(2^53 − 1). `for`, `break`, `continue` and `switch` in a spec'd function
+  are refused with a message rather than checked unsoundly.
+- **Encoding.** Forward symbolic execution: one fresh constant per
+  assignment, path condition per branch, `ite` merge after `if`. Facts
+  start fresh for every function, so an unsatisfiable callee contract
+  cannot make another function's proof vacuous.
+- **Z3.** One `z3 -T:30 file.smt2` run, one `push`/`check-sat`/`pop` per
+  obligation; for each `sat` a second run with `get-value` gives the
+  parameter values of the counterexample. `z3` on PATH or `RANGER_Z3`.
+- **Errors**, e.g.
+  `-verify: sumTo: postcondition of sumTo at the return on line 63 may not
+  hold: (result == (idiv (n * (n + 1)) 2))  (counterexample: n = 2)`.

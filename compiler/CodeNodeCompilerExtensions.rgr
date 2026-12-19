@@ -68,6 +68,9 @@ extension CodeNode {
   ; DetachDocBlocks before anything counts children. PLAN_API_DOCS.md §6.1.
   def has_doc_tail@(rare):boolean false
   def docNode@(rare):CodeNode
+  ; The `spec { … }` tail of a function (verify/FlowVerify.rgr)
+  def has_spec_tail@(rare):boolean false
+  def specNode@(rare):CodeNode
   def paramDesc@(weak optional):RangerAppParamDesc
   def ownParamDesc@(optional):RangerAppParamDesc
   ; The context a node was ANALYSED in. Code generation reads it back

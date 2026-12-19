@@ -1,0 +1,72 @@
+; Each function here has a spec that does NOT hold; -verify must refuse
+; every one of them, with a counterexample.
+class Refuted {
+
+  ; calls clamp with lo > hi
+  sfn badCall:int (x:int) {
+    return (Refuted.clamp(x 10 0))
+  } spec {
+    ensures (result >= 0)
+  }
+
+  sfn clamp:int (v:int lo:int hi:int) {
+    if (v < lo) {
+      return lo
+    }
+    if (v > hi) {
+      return hi
+    }
+    return v
+  } spec {
+    requires (lo <= hi)
+    ensures (lo <= result) (result <= hi)
+  }
+
+  ; steps over n
+  sfn stepTwo:int (n:int) {
+    def i:int 0
+    while (i < n) {
+      invariant (0 <= i) (i <= n)
+      decreases (n - i)
+      i = (i + 2)
+    }
+    return i
+  } spec {
+    requires (0 <= n) (n <= 1000)
+    ensures (result == n)
+  }
+
+  ; b may be zero
+  sfn half:int (a:int b:int) {
+    return (idiv a b)
+  } spec {
+    requires (a >= 0)
+  }
+
+  ; a * a leaves the exact int range
+  sfn square:int (a:int) {
+    return (a * a)
+  } spec {
+    ensures (result >= 0)
+  }
+
+  ; off by one: forgets the last element
+  sfn sumTo:int (n:int) {
+    def s:int 0
+    def i:int 0
+    while (i < n) {
+      invariant (0 <= i) (i <= n) (s == (idiv (i * (i - 1)) 2))
+      decreases (n - i)
+      s = (s + i)
+      i = (i + 1)
+    }
+    return s
+  } spec {
+    requires (0 <= n) (n <= 1000)
+    ensures (result == (idiv (n * (n + 1)) 2))
+  }
+
+  sfn main:void () {
+    print ("" + (Refuted.half(4 2)))
+  }
+}

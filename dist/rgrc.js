@@ -4773,6 +4773,8 @@ class CodeNode  {
     lambdaFnDesc: undefined,
     has_doc_tail: false,
     docNode: undefined,
+    has_spec_tail: false,
+    specNode: undefined,
     evalCtx: undefined,
     evalState: undefined,
     is_part_of_chain: false,
@@ -4904,6 +4906,10 @@ class CodeNode  {
   set has_doc_tail (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.has_doc_tail = v; }
   get docNode () { const x = this.__x; return x === undefined ? undefined : x.docNode; }
   set docNode (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.docNode = v; }
+  get has_spec_tail () { const x = this.__x; return x === undefined ? false : x.has_spec_tail; }
+  set has_spec_tail (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.has_spec_tail = v; }
+  get specNode () { const x = this.__x; return x === undefined ? undefined : x.specNode; }
+  set specNode (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.specNode = v; }
   get evalCtx () { const x = this.__x; return x === undefined ? undefined : x.evalCtx; }
   set evalCtx (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.evalCtx = v; }
   get evalState () { const x = this.__x; return x === undefined ? undefined : x.evalState; }
@@ -23002,6 +23008,7 @@ class RangerFlowParser  {
   };
   CollectMethods (node, ctx, wr) {
     this.DetachDocBlocks(node, ctx);
+    this.VerifySpecs(node, ctx);
     this.CheckTargetSupport(node, ctx, wr);
     this.DesugarShapes(node, ctx, wr);
     this.DesugarTrees(node, ctx, wr);
@@ -24080,6 +24087,162 @@ class RangerFlowParser  {
       const singletonCl = ctx.currentClass;
       singletonCl.is_singleton = true;
     }
+  };
+  isSpecHead (head) {
+    return ((head == "fn" || head == "sfn") || (head == "static" || head == "Constructor")) || head == "constructor";
+  };
+  DetachSpecBlocks (node, ctx) {
+    const cnt = node.chlen();
+    if ( cnt > 2 ) {
+      const tailWord = node.children[(cnt - 2)];
+      const tailBlock = node.children[(cnt - 1)];
+      if ( tailWord.vref == "spec" && tailBlock.is_block_node ) {
+        const head = node.getVRefAt(0);
+        if ( this.isSpecHead(head) ) {
+          node.has_spec_tail = true;
+          node.specNode = tailBlock;
+          node.children.splice(cnt - 1, 1);
+          node.children.splice(cnt - 2, 1);
+        }
+      }
+    }
+    if ( node.isFirstVref("spec") ) {
+      if ( node.chlen() == 2 ) {
+        const second = node.getSecond();
+        if ( second.is_block_node ) {
+          ctx.addError(node, "spec block is not attached to a function. Write it as the tail of the function: `} spec { … }`");
+        }
+      }
+    }
+    // Loop start
+    for ( const ch of node.children) {
+      this.DetachSpecBlocks(ch, ctx);
+    }
+  };
+  isSpecStatement (n) {
+    if ( n.children.length == 0 ) {
+      return false;
+    }
+    const f = n.children[0];
+    if ( f.expression ) {
+      return false;
+    }
+    const h = f.vref;
+    return (h == "invariant" || h == "decreases") || (h == "assert" || h == "assume");
+  };
+  StripSpecStatements (node) {
+    if ( node.has_spec_tail ) {
+      this.StripSpecIn(node);
+      return;
+    }
+    // Loop start
+    for ( const c of node.children) {
+      this.StripSpecStatements(c);
+    }
+  };
+  StripSpecIn (node) {
+    if ( node.is_block_node ) {
+      let kept = [];
+      // Loop start
+      for ( const ch of node.children) {
+        if ( false == this.isSpecStatement(ch) ) {
+          kept.push(ch);
+        }
+      }
+      node.children = kept;
+    }
+    // Loop start
+    for ( const c of node.children) {
+      this.StripSpecIn(c);
+    }
+  };
+  CollectSpecFns (node, clsName, out) {
+    let cls = clsName;
+    if ( (node.isFirstVref("class") || node.isFirstVref("record")) && node.chlen() >= 2 ) {
+      const cn = node.getSecond();
+      cls = cn.vref;
+    }
+    if ( node.has_spec_tail ) {
+      const f = new VfFn();
+      f.node = node;
+      f.clsName = cls;
+      const head = node.getVRefAt(0);
+      let at = 1;
+      if ( head == "static" && node.chlen() > 1 ) {
+        at = 2;
+      }
+      if ( head == "Constructor" || head == "constructor" ) {
+        f.name = head;
+        f.retType = "void";
+        at = 0;
+      } else {
+        const nm = node.children[at];
+        f.name = nm.vref;
+        f.retType = nm.type_name;
+      }
+      if ( at + 2 < node.chlen() ) {
+        const ps = node.children[(at + 1)];
+        // Loop start
+        for ( const p of ps.children) {
+          f.params.push(p.vref);
+          f.ptypes.push(p.type_name);
+        }
+        f.body = node.children[(at + 2)];
+      }
+      if ( (typeof(node.specNode) !== "undefined" && node.specNode != null )  ) {
+        const sp = node.specNode;
+        // Loop start
+        for ( const line of sp.children) {
+          let lh = "";
+          if ( line.children.length > 0 ) {
+            const l0 = line.children[0];
+            lh = l0.vref;
+          }
+          let k = 1;
+          while (k < line.children.length) {
+            const e = line.children[k];
+            if ( lh == "requires" ) {
+              f.requires.push(e);
+            }
+            if ( lh == "ensures" ) {
+              f.ensures.push(e);
+            }
+            if ( lh == "decreases" ) {
+              f.decreases.push(e);
+            }
+            k = k + 1;
+          };
+        }
+      }
+      out.push(f);
+    }
+    // Loop start
+    for ( const ch of node.children) {
+      this.CollectSpecFns(ch, cls, out);
+    }
+  };
+  VerifySpecs (node, ctx) {
+    this.DetachSpecBlocks(node, ctx);
+    if ( ctx.hasCompilerFlag("verify") ) {
+      const chk = new VfChecker();
+      this.CollectSpecFns(node, "", chk.fns);
+      // Loop start
+      for ( let fi = 0; fi < chk.fns.length; fi++) {
+        var f = chk.fns[fi];
+        chk.checkFn(f);
+      }
+      const dir = (process.env["TMPDIR"] ?? "/tmp");
+      chk.solve(dir);
+      let i = 0;
+      while (i < chk.errors.length) {
+        ctx.addError(chk.errorNodes[i], chk.errors[i]);
+        i = i + 1;
+      };
+      if ( chk.errors.length == 0 && chk.fns.length > 0 ) {
+        console.log(((("-verify: " + chk.obligations.length) + " obligations in ") + chk.fns.length) + " functions proved");
+      }
+    }
+    this.StripSpecStatements(node);
   };
   varShadowsSystemType (strname, ctx) {
     if ( false == ctx.isPrimitiveType(strname) ) {
@@ -25653,6 +25816,976 @@ class RangerFlowParser  {
         this.mergeImports(item, ctx, wr);
       }
     }
+  };
+}
+class VfFn  {
+  constructor() {
+    this.name = "";
+    this.clsName = "";
+    this.node = undefined;
+    this.body = undefined;
+    this.params = [];
+    this.ptypes = [];
+    this.retType = "";
+    this.requires = [];
+    this.ensures = [];
+    this.decreases = [];
+  }
+}
+class VfObligation  {
+  constructor() {
+    this.goal = "";
+    this.pc = "";
+    this.factStart = 0;
+    this.factCount = 0;
+    this.node = undefined;
+    this.what = "";
+    this.fnName = "";
+    this.watch = [];
+  }
+}
+class VfChecker  {
+  constructor() {
+    this.fns = [];
+    this.decls = [];
+    this.facts = [];
+    this.obligations = [];
+    this.counter = 0;
+    this.errors = [];
+    this.errorNodes = [];
+    this.cur = undefined;
+    this.env = {};
+    this.types = {};
+    this.env0 = {};
+    this.pc = "true";
+    this.fnFactStart = 0;
+    this.resultTerm = "";
+    this.inSpec = false;
+    this.watch = [];
+  }
+  fail (node, msg) {
+    this.errors.push(msg);
+    this.errorNodes.push(node);
+  };
+  fresh (base, sort) {
+    this.counter = this.counter + 1;
+    const nm = (("v_" + this.clean(base)) + "_") + this.counter;
+    this.decls.push(((("(declare-const " + nm) + " ") + sort) + ")");
+    return nm;
+  };
+  clean (s) {
+    let out = "";
+    let i = 0;
+    const n = s.length;
+    while (i < n) {
+      const c = s.charCodeAt(i );
+      let ok = false;
+      if ( c >= 97 && c <= 122 ) {
+        ok = true;
+      }
+      if ( c >= 65 && c <= 90 ) {
+        ok = true;
+      }
+      if ( c >= 48 && c <= 57 ) {
+        ok = true;
+      }
+      if ( ok ) {
+        out = out + s.substring(i, i + 1 );
+      } else {
+        out = out + "_";
+      }
+      i = i + 1;
+    };
+    return out;
+  };
+  sortOf (rangerType) {
+    if ( rangerType == "int" ) {
+      return "Int";
+    }
+    if ( rangerType == "boolean" ) {
+      return "Bool";
+    }
+    return "";
+  };
+  fact (f) {
+    this.facts.push(("(assert " + f) + ")");
+  };
+  factOnPath (f) {
+    this.fact(((("(=> " + this.pc) + " ") + f) + ")");
+  };
+  oblige (goal, node, what) {
+    const o = new VfObligation();
+    o.goal = goal;
+    o.pc = this.pc;
+    o.factStart = this.fnFactStart;
+    o.factCount = this.facts.length;
+    o.node = node;
+    o.what = what;
+    if ( (typeof(this.cur) !== "undefined" && this.cur != null )  ) {
+      const f = this.cur;
+      o.fnName = f.name;
+    }
+    // Loop start
+    for ( const w of this.watch) {
+      o.watch.push(w);
+    }
+    this.obligations.push(o);
+  };
+  unInfix (n) {
+    if ( n.infix_operator ) {
+      if ( (typeof(n.infix_node) !== "undefined" && n.infix_node != null )  ) {
+        const inn = n.infix_node;
+        return inn;
+      }
+    }
+    return n;
+  };
+  intLit (v) {
+    if ( v < 0 ) {
+      return ("(- " + (0 - v)) + ")";
+    }
+    return "" + v;
+  };
+  varTerm (name) {
+    if ( this.inSpec && name == "result" ) {
+      return this.resultTerm;
+    }
+    if ( ( typeof(this.env[name] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.env, name) ) ) {
+      const t = ( Object.prototype.hasOwnProperty.call(this.env, name) ? this.env[name] : undefined );
+      return t;
+    }
+    return "";
+  };
+  varSort (name) {
+    if ( this.inSpec && name == "result" ) {
+      if ( (typeof(this.cur) !== "undefined" && this.cur != null )  ) {
+        const f = this.cur;
+        return this.sortOf(f.retType);
+      }
+    }
+    if ( ( typeof(this.types[name] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.types, name) ) ) {
+      const t = ( Object.prototype.hasOwnProperty.call(this.types, name) ? this.types[name] : undefined );
+      return t;
+    }
+    return "";
+  };
+  isCmp (op) {
+    return ((op == "<" || op == "<=") || (op == ">" || op == ">=")) || (op == "==" || op == "!=");
+  };
+  sortOfExpr (n0) {
+    const n = this.unInfix(n0);
+    if ( false == n.expression ) {
+      if ( n.value_type == 3 ) {
+        return "Int";
+      }
+      if ( n.value_type == 5 ) {
+        return "Bool";
+      }
+      if ( n.vref == "true" || n.vref == "false" ) {
+        return "Bool";
+      }
+      return this.varSort(n.vref);
+    }
+    const cnt = n.children.length;
+    if ( cnt == 0 ) {
+      return "";
+    }
+    const first = n.children[0];
+    if ( first.expression ) {
+      if ( cnt == 1 ) {
+        return this.sortOfExpr(first);
+      }
+      return "";
+    }
+    const op = first.vref;
+    if ( cnt == 1 ) {
+      const vs = this.sortOfExpr(first);
+      if ( vs != "" ) {
+        return vs;
+      }
+    }
+    if ( ((op == "&&" || op == "||") || (op == "!" || op == "==>")) || ((op == "implies" || op == "forall") || this.isCmp(op)) ) {
+      return "Bool";
+    }
+    if ( (op == "+" || op == "-") || (op == "*" || op == "idiv") ) {
+      return "Int";
+    }
+    if ( op == "?" && cnt == 4 ) {
+      return this.sortOfExpr(n.children[2]);
+    }
+    if ( op == "old" && cnt == 2 ) {
+      return this.sortOfExpr(n.children[1]);
+    }
+    const callee = this.findFn(op);
+    if ( (typeof(callee) !== "undefined" && callee != null )  ) {
+      const cf = callee;
+      return this.sortOf(cf.retType);
+    }
+    return "";
+  };
+  findFn (callName) {
+    const parts = callName.split(".");
+    const last = parts[(parts.length - 1)];
+    let owner = "";
+    if ( parts.length >= 2 ) {
+      owner = parts[(parts.length - 2)];
+    }
+    let curCls = "";
+    if ( (typeof(this.cur) !== "undefined" && this.cur != null )  ) {
+      const cf = this.cur;
+      curCls = cf.clsName;
+    }
+    // Loop start
+    for ( const f of this.fns) {
+      if ( f.name != last ) {
+        continue;
+      }
+      if ( owner == "" || owner == "this" ) {
+        if ( f.clsName == curCls ) {
+          const hit = f;
+          return hit;
+        }
+        continue;
+      }
+      if ( f.clsName == owner ) {
+        const hit2 = f;
+        return hit2;
+      }
+    }
+    let none;
+    return none;
+  };
+  intRange (t, node) {
+    if ( false == this.inSpec ) {
+      this.oblige(
+        ((("(and (<= (- 9007199254740991) " + t) + ") (<= ") + t) + " 9007199254740991))",
+        node,
+        "int result within +-(2^53-1)"
+      );
+    }
+    return t;
+  };
+  tr (n0) {
+    const n = this.unInfix(n0);
+    if ( false == n.expression ) {
+      if ( n.value_type == 3 ) {
+        return this.intLit(n.int_value);
+      }
+      if ( n.value_type == 5 ) {
+        if ( n.boolean_value ) {
+          return "true";
+        }
+        return "false";
+      }
+      if ( n.vref == "true" || n.vref == "false" ) {
+        return n.vref;
+      }
+      return this.varTerm(n.vref);
+    }
+    const cnt = n.children.length;
+    if ( cnt == 0 ) {
+      return "";
+    }
+    const first = n.children[0];
+    if ( first.expression ) {
+      if ( cnt == 1 ) {
+        return this.tr(first);
+      }
+      return "";
+    }
+    const op = first.vref;
+    if ( cnt == 1 ) {
+      const vt = this.tr(first);
+      if ( vt != "" ) {
+        return vt;
+      }
+    }
+    if ( op == "!" && cnt == 2 ) {
+      const a = this.tr(n.children[1]);
+      if ( a == "" ) {
+        return "";
+      }
+      return ("(not " + a) + ")";
+    }
+    if ( op == "-" && cnt == 2 ) {
+      const a_1 = this.tr(n.children[1]);
+      if ( a_1 == "" ) {
+        return "";
+      }
+      return this.intRange((("(- " + a_1) + ")"), n0);
+    }
+    if ( op == "?" && cnt == 4 ) {
+      const c = this.tr(n.children[1]);
+      const a_2 = this.tr(n.children[2]);
+      const b = this.tr(n.children[3]);
+      if ( (c == "" || a_2 == "") || b == "" ) {
+        return "";
+      }
+      return ((((("(ite " + c) + " ") + a_2) + " ") + b) + ")";
+    }
+    if ( op == "old" && cnt == 2 ) {
+      const arg = this.unInfix(n.children[1]);
+      let nm = arg.vref;
+      if ( arg.expression && arg.children.length == 1 ) {
+        const a0 = arg.children[0];
+        nm = a0.vref;
+      }
+      if ( ( typeof(this.env0[nm] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.env0, nm) ) ) {
+        const t0 = ( Object.prototype.hasOwnProperty.call(this.env0, nm) ? this.env0[nm] : undefined );
+        return t0;
+      }
+      return "";
+    }
+    if ( cnt == 3 ) {
+      const l = this.tr(n.children[1]);
+      const r = this.tr(n.children[2]);
+      if ( op == "&&" ) {
+        if ( l == "" || r == "" ) {
+          return "";
+        }
+        return ((("(and " + l) + " ") + r) + ")";
+      }
+      if ( op == "||" ) {
+        if ( l == "" || r == "" ) {
+          return "";
+        }
+        return ((("(or " + l) + " ") + r) + ")";
+      }
+      if ( op == "==>" || op == "implies" ) {
+        if ( l == "" || r == "" ) {
+          return "";
+        }
+        return ((("(=> " + l) + " ") + r) + ")";
+      }
+      if ( this.isCmp(op) ) {
+        if ( l == "" || r == "" ) {
+          return "";
+        }
+        if ( op == "==" ) {
+          return ((("(= " + l) + " ") + r) + ")";
+        }
+        if ( op == "!=" ) {
+          return ((("(not (= " + l) + " ") + r) + "))";
+        }
+        return ((((("(" + op) + " ") + l) + " ") + r) + ")";
+      }
+      if ( (op == "+" || op == "-") || op == "*" ) {
+        if ( l == "" || r == "" ) {
+          return "";
+        }
+        return this.intRange((((((("(" + op) + " ") + l) + " ") + r) + ")"), n0);
+      }
+      if ( op == "idiv" ) {
+        if ( l == "" || r == "" ) {
+          return "";
+        }
+        if ( false == this.inSpec ) {
+          this.oblige(
+            ("(not (= " + r) + " 0))",
+            n0,
+            "idiv by a non-zero value"
+          );
+        }
+        const al = ((((("(ite (>= " + l) + " 0) ") + l) + " (- ") + l) + "))";
+        const ar = ((((("(ite (>= " + r) + " 0) ") + r) + " (- ") + r) + "))";
+        const q = ((("(div " + al) + " ") + ar) + ")";
+        return ((((((("(ite (= (>= " + l) + " 0) (> ") + r) + " 0)) ") + q) + " (- ") + q) + "))";
+      }
+    }
+    const callee = this.findFn(op);
+    if ( (typeof(callee) !== "undefined" && callee != null )  ) {
+      const cf = callee;
+      return this.call(cf, n);
+    }
+    return "";
+  };
+  callArgs (n) {
+    let out = [];
+    if ( n.children.length < 2 ) {
+      return out;
+    }
+    const a = n.children[1];
+    if ( a.expression && false == a.infix_operator ) {
+      // Loop start
+      for ( const c of a.children) {
+        out.push(c);
+      }
+      return out;
+    }
+    let i_1 = 1;
+    while (i_1 < n.children.length) {
+      out.push(n.children[i_1]);
+      i_1 = i_1 + 1;
+    };
+    return out;
+  };
+  call (cf, n) {
+    const args = this.callArgs(n);
+    if ( args.length != cf.params.length ) {
+      return "";
+    }
+    let sEnv = {};
+    let sTypes = {};
+    let i = 0;
+    while (i < args.length) {
+      const pn = cf.params[i];
+      const ps = this.sortOf(cf.ptypes[i]);
+      let at = "";
+      if ( ps != "" ) {
+        at = this.tr(args[i]);
+        if ( at == "" ) {
+          at = this.fresh(pn, ps);
+        }
+      }
+      if ( ps != "" ) {
+        sEnv[pn] = at;
+        sTypes[pn] = ps;
+      }
+      i = i + 1;
+    };
+    const rs = this.sortOf(cf.retType);
+    let r = "";
+    if ( rs != "" ) {
+      r = this.fresh((cf.name + "_ret"), rs);
+    }
+    const saveEnv = this.env;
+    const saveTypes = this.types;
+    const saveEnv0 = this.env0;
+    const saveRes = this.resultTerm;
+    const saveSpec = this.inSpec;
+    const saveCur = this.cur;
+    this.env = sEnv;
+    this.types = sTypes;
+    this.env0 = sEnv;
+    this.resultTerm = r;
+    this.inSpec = true;
+    this.cur = cf;
+    let pres = [];
+    // Loop start
+    for ( const q of cf.requires) {
+      pres.push(this.tr(q));
+    }
+    let posts = [];
+    // Loop start
+    for ( const e of cf.ensures) {
+      posts.push(this.tr(e));
+    }
+    this.env = saveEnv;
+    this.types = saveTypes;
+    this.env0 = saveEnv0;
+    this.resultTerm = saveRes;
+    this.inSpec = saveSpec;
+    this.cur = saveCur;
+    // Loop start
+    for ( const p of pres) {
+      if ( p == "" ) {
+        this.fail(n, ("-verify: a requires of " + cf.name) + " is not in the checked subset");
+      } else {
+        this.oblige(p, n, "precondition of " + cf.name);
+      }
+    }
+    // Loop start
+    for ( const p_1 of posts) {
+      if ( p_1 != "" ) {
+        this.factOnPath(p_1);
+      }
+    }
+    return r;
+  };
+  headOf (st) {
+    if ( st.children.length == 0 ) {
+      return "";
+    }
+    const f = st.children[0];
+    if ( f.expression ) {
+      return "";
+    }
+    return f.vref;
+  };
+  copyMap (m) {
+    let out = {};
+    // Loop start
+    {
+      const __rg_list = Object.keys(m);
+      for ( let i = 0; i < __rg_list.length; i++) {
+        var k = __rg_list[i];
+        out[k] = ( Object.prototype.hasOwnProperty.call(m, k) ? m[k] : undefined );
+      }
+    }
+    return out;
+  };
+  assigned (n, out) {
+    const h = this.headOf(n);
+    if ( h == "=" && n.children.length >= 2 ) {
+      const t = n.children[1];
+      if ( out.indexOf(t.vref) < 0 ) {
+        out.push(t.vref);
+      }
+    }
+    // Loop start
+    for ( const c of n.children) {
+      if ( c.expression ) {
+        this.assigned(c, out);
+      }
+    }
+  };
+  assignVar (name, term, node) {
+    const s = ( Object.prototype.hasOwnProperty.call(this.types, name) ? this.types[name] : undefined );
+    const nv = this.fresh(name, s);
+    if ( term != "" ) {
+      this.fact(((("(= " + nv) + " ") + term) + ")");
+    }
+    this.env[name] = nv;
+  };
+  execBlock (b) {
+    // Loop start
+    for ( const st of b.children) {
+      this.exec(st);
+    }
+  };
+  loopSpecs (body, inv, dec) {
+    // Loop start
+    for ( const st of body.children) {
+      const h = this.headOf(st);
+      if ( h == "invariant" ) {
+        let k = 1;
+        while (k < st.children.length) {
+          inv.push(st.children[k]);
+          k = k + 1;
+        };
+      }
+      if ( h == "decreases" && st.children.length >= 2 ) {
+        dec.push(st.children[1]);
+      }
+    }
+  };
+  specTerm (e) {
+    const save = this.inSpec;
+    this.inSpec = true;
+    const t = this.tr(e);
+    this.inSpec = save;
+    return t;
+  };
+  exec (st) {
+    const h = this.headOf(st);
+    const cnt = st.children.length;
+    if ( h == "def" ) {
+      if ( cnt < 2 ) {
+        return;
+      }
+      const v = st.children[1];
+      let s = this.sortOf(v.type_name);
+      let init = "";
+      if ( cnt >= 3 ) {
+        init = this.tr(st.children[2]);
+      } else {
+        if ( s == "Int" ) {
+          init = "0";
+        }
+        if ( s == "Bool" ) {
+          init = "false";
+        }
+      }
+      if ( s == "" ) {
+        if ( cnt >= 3 ) {
+          s = this.sortOfExpr(st.children[2]);
+        }
+      }
+      if ( s != "" ) {
+        this.types[v.vref] = s;
+        this.assignVar(v.vref, init, v);
+      }
+      return;
+    }
+    if ( h == "=" ) {
+      if ( cnt < 3 ) {
+        return;
+      }
+      const t = st.children[1];
+      if ( ( typeof(this.types[t.vref] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.types, t.vref) ) ) {
+        this.assignVar(t.vref, this.tr(st.children[2]), st);
+      } else {
+        this.tr(st.children[2]);
+      }
+      return;
+    }
+    if ( h == "return" ) {
+      let rt = "";
+      if ( cnt >= 2 ) {
+        rt = this.tr(st.children[1]);
+      }
+      if ( (typeof(this.cur) !== "undefined" && this.cur != null )  ) {
+        const f = this.cur;
+        const saveRes = this.resultTerm;
+        this.resultTerm = rt;
+        if ( rt == "" ) {
+          const rs = this.sortOf(f.retType);
+          if ( rs != "" ) {
+            this.resultTerm = this.fresh("result", rs);
+          }
+        }
+        // Loop start
+        for ( let ei = 0; ei < f.ensures.length; ei++) {
+          var e = f.ensures[ei];
+          const g = this.specTerm(e);
+          if ( g == "" ) {
+            this.fail(e, ("-verify: this ensures of " + f.name) + " is not in the checked subset");
+          } else {
+            this.oblige(
+              g,
+              e,
+              (("postcondition of " + f.name) + " at the return on line ") + (st.getLine() + 1)
+            );
+          }
+        }
+        this.resultTerm = saveRes;
+      }
+      this.pc = "false";
+      return;
+    }
+    if ( h == "if" ) {
+      if ( cnt < 3 ) {
+        return;
+      }
+      let c = this.tr(st.children[1]);
+      if ( c == "" ) {
+        c = this.fresh("cond", "Bool");
+      }
+      const pc0 = this.pc;
+      const envBefore = this.copyMap(this.env);
+      this.pc = ((("(and " + pc0) + " ") + c) + ")";
+      this.execBlock(st.children[2]);
+      const pcThen = this.pc;
+      const envThen = this.env;
+      this.env = this.copyMap(envBefore);
+      this.pc = ((("(and " + pc0) + " (not ") + c) + "))";
+      if ( cnt >= 4 ) {
+        this.execBlock(st.children[3]);
+      }
+      const pcElse = this.pc;
+      const envElse = this.env;
+      let merged = {};
+      // Loop start
+      {
+        const __rg_list = Object.keys(envBefore);
+        for ( let ki = 0; ki < __rg_list.length; ki++) {
+          var k = __rg_list[ki];
+          const a = (( Object.prototype.hasOwnProperty.call(envThen, k) ? envThen[k] : undefined ) ?? "");
+          const b = (( Object.prototype.hasOwnProperty.call(envElse, k) ? envElse[k] : undefined ) ?? "");
+          if ( a == b ) {
+            merged[k] = a;
+          } else {
+            const s_1 = ( Object.prototype.hasOwnProperty.call(this.types, k) ? this.types[k] : undefined );
+            const nv = this.fresh(k, s_1);
+            this.fact(((((((("(= " + nv) + " (ite ") + c) + " ") + a) + " ") + b) + "))");
+            merged[k] = nv;
+          }
+        }
+      }
+      this.env = merged;
+      this.pc = ((("(or " + pcThen) + " ") + pcElse) + ")";
+      return;
+    }
+    if ( h == "while" ) {
+      if ( cnt < 3 ) {
+        return;
+      }
+      const body = st.children[2];
+      let inv = [];
+      let dec = [];
+      this.loopSpecs(body, inv, dec);
+      // Loop start
+      for ( const i0 of inv) {
+        const g_1 = this.specTerm(i0);
+        if ( g_1 == "" ) {
+          this.fail(i0, "-verify: this invariant is not in the checked subset");
+        } else {
+          this.oblige(g_1, i0, "loop invariant on entry");
+        }
+      }
+      let mod = [];
+      this.assigned(body, mod);
+      // Loop start
+      for ( const m of mod) {
+        if ( ( typeof(this.types[m] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.types, m) ) ) {
+          const s_2 = ( Object.prototype.hasOwnProperty.call(this.types, m) ? this.types[m] : undefined );
+          this.env[m] = this.fresh(m, s_2);
+        }
+      }
+      // Loop start
+      for ( const i1 of inv) {
+        const g_2 = this.specTerm(i1);
+        if ( g_2 != "" ) {
+          this.factOnPath(g_2);
+        }
+      }
+      let c_1 = this.tr(st.children[1]);
+      if ( c_1 == "" ) {
+        c_1 = this.fresh("cond", "Bool");
+      }
+      const pcLoop = this.pc;
+      const envHead = this.copyMap(this.env);
+      let decTerm = "";
+      if ( dec.length > 0 ) {
+        decTerm = this.specTerm(dec[0]);
+      }
+      this.pc = ((("(and " + pcLoop) + " ") + c_1) + ")";
+      if ( decTerm != "" ) {
+        this.oblige(("(>= " + decTerm) + " 0)", dec[0], "decreases stays >= 0");
+      }
+      this.execBlock(body);
+      // Loop start
+      for ( const i2 of inv) {
+        const g_3 = this.specTerm(i2);
+        if ( g_3 != "" ) {
+          this.oblige(g_3, i2, "loop invariant after a turn");
+        }
+      }
+      if ( decTerm != "" ) {
+        const after = this.specTerm(dec[0]);
+        this.oblige(
+          ((("(< " + after) + " ") + decTerm) + ")",
+          dec[0],
+          "decreases goes down every turn"
+        );
+      }
+      this.env = envHead;
+      this.pc = ((("(and " + pcLoop) + " (not ") + c_1) + "))";
+      return;
+    }
+    if ( h == "assert" ) {
+      let k_1 = 1;
+      while (k_1 < cnt) {
+        const a_1 = st.children[k_1];
+        const g_4 = this.specTerm(a_1);
+        if ( g_4 == "" ) {
+          this.fail(a_1, "-verify: this assert is not in the checked subset");
+        } else {
+          this.oblige(g_4, a_1, "assert");
+          this.factOnPath(g_4);
+        }
+        k_1 = k_1 + 1;
+      };
+      return;
+    }
+    if ( h == "assume" ) {
+      let k_2 = 1;
+      while (k_2 < cnt) {
+        const g_5 = this.specTerm(st.children[k_2]);
+        if ( g_5 != "" ) {
+          this.factOnPath(g_5);
+        }
+        k_2 = k_2 + 1;
+      };
+      return;
+    }
+    if ( h == "invariant" || h == "decreases" ) {
+      return;
+    }
+    if ( (h == "break" || h == "continue") || (h == "for" || h == "switch") ) {
+      this.fail(st, ("-verify: `" + h) + "` is not supported yet in a function with a spec");
+      return;
+    }
+    if ( st.expression ) {
+      this.tr(st);
+    }
+  };
+  checkFn (f) {
+    this.cur = f;
+    this.fnFactStart = this.facts.length;
+    this.pc = "true";
+    this.inSpec = false;
+    let e1 = {};
+    let t1 = {};
+    this.env = e1;
+    this.types = t1;
+    let i = 0;
+    while (i < f.params.length) {
+      const pn = f.params[i];
+      const s = this.sortOf(f.ptypes[i]);
+      if ( s != "" ) {
+        this.types[pn] = s;
+        this.env[pn] = this.fresh(pn, s);
+      }
+      i = i + 1;
+    };
+    this.env0 = this.copyMap(this.env);
+    let w = [];
+    // Loop start
+    {
+      const __rg_list = Object.keys(this.env);
+      for ( let ki = 0; ki < __rg_list.length; ki++) {
+        var k = __rg_list[ki];
+        w.push((k + "=") + ( Object.prototype.hasOwnProperty.call(this.env, k) ? this.env[k] : undefined ));
+      }
+    }
+    this.watch = w;
+    // Loop start
+    for ( let qi = 0; qi < f.requires.length; qi++) {
+      var q = f.requires[qi];
+      const t = this.specTerm(q);
+      if ( t == "" ) {
+        this.fail(q, ("-verify: this requires of " + f.name) + " is not in the checked subset");
+      } else {
+        this.fact(t);
+      }
+    }
+    if ( (typeof(f.body) !== "undefined" && f.body != null )  ) {
+      const b = f.body;
+      this.execBlock(b);
+    }
+    if ( f.retType == "void" || f.retType == "" ) {
+      // Loop start
+      for ( let ei = 0; ei < f.ensures.length; ei++) {
+        var e = f.ensures[ei];
+        const g = this.specTerm(e);
+        if ( g != "" ) {
+          this.oblige(g, e, ("postcondition of " + f.name) + " at its end");
+        }
+      }
+    }
+  };
+  script (o, withModel) {
+    let lines = [];
+    lines.push("(set-option :produce-models true)");
+    // Loop start
+    for ( const d of this.decls) {
+      lines.push(d);
+    }
+    let k = o.factStart;
+    while (k < o.factCount) {
+      lines.push(this.facts[k]);
+      k = k + 1;
+    };
+    lines.push(((("(assert (not (=> " + o.pc) + " ") + o.goal) + ")))");
+    lines.push("(check-sat)");
+    if ( withModel && o.watch.length > 0 ) {
+      let terms = [];
+      // Loop start
+      for ( const w of o.watch) {
+        const p = w.split("=");
+        terms.push(p[1]);
+      }
+      lines.push(("(get-value (" + terms.join(" ")) + "))");
+    }
+    return lines.join("\n");
+  };
+  z3Path () {
+    const e = process.env["RANGER_Z3"];
+    if ( (typeof(e) !== "undefined" && e != null )  ) {
+      const p = e;
+      if ( p.length > 0 ) {
+        return p;
+      }
+    }
+    return "z3";
+  };
+  runZ3 (smt, dir, name) {
+    require("fs").writeFileSync( dir + "/"  + name, smt);
+    let args = [];
+    args.push("-T:30");
+    args.push((dir + "/") + name);
+    const res = r_process_result(this.z3Path(), args, "", true, []);
+    return res;
+  };
+  model (o, out) {
+    let parts = [];
+    // Loop start
+    for ( const w of o.watch) {
+      const p = w.split("=");
+      const nm = p[0];
+      const term = p[1];
+      const at = out.indexOf(("(" + term) + " ");
+      if ( at >= 0 ) {
+        const rest = out.substring((at + term.length) + 2, out.length );
+        const endAt = rest.indexOf(")");
+        let v = rest.substring(0, endAt );
+        if ( v.startsWith("(- ") ) {
+          const close = rest.indexOf("))");
+          v = "-" + rest.substring(3, close );
+        }
+        parts.push((nm + " = ") + v.trim());
+      }
+    }
+    return parts.join(", ");
+  };
+  solve (dir) {
+    const n = this.obligations.length;
+    if ( n == 0 ) {
+      return;
+    }
+    let lines = [];
+    // Loop start
+    for ( const d of this.decls) {
+      lines.push(d);
+    }
+    const done = 0;
+    // Loop start
+    for ( const o of this.obligations) {
+      lines.push("(push)");
+      let k = o.factStart;
+      while (k < o.factCount) {
+        lines.push(this.facts[k]);
+        k = k + 1;
+      };
+      lines.push(((("(assert (not (=> " + o.pc) + " ") + o.goal) + ")))");
+      lines.push("(check-sat)");
+      lines.push("(pop)");
+    }
+    const res = this.runZ3(lines.join("\n"), dir, "verify.smt2");
+    const code = res[0];
+    let answers = [];
+    // Loop start
+    {
+      const __rg_list = res[1].split("\n");
+      for ( let li = 0; li < __rg_list.length; li++) {
+        var ln = __rg_list[li];
+        const t = ln.trim();
+        if ( (t == "sat" || t == "unsat") || t == "unknown" ) {
+          answers.push(t);
+        }
+      }
+    }
+    if ( answers.length != n ) {
+      let why = res[2];
+      if ( why.length == 0 ) {
+        why = res[1];
+      }
+      if ( code == "-1" ) {
+        why = (("could not run " + this.z3Path()) + " (put z3 on PATH or set RANGER_Z3): ") + why;
+      }
+      const o0 = this.obligations[0];
+      this.fail(o0.node, "-verify: z3 did not answer every query: " + why);
+      return;
+    }
+    let i = 0;
+    while (i < n) {
+      const o_1 = this.obligations[i];
+      const a = answers[i];
+      if ( a != "unsat" ) {
+        let src = "";
+        if ( (typeof(o_1.node) !== "undefined" && o_1.node != null )  ) {
+          const nd = o_1.node;
+          src = nd.getSource().trim();
+        }
+        let msg = (((("-verify: " + o_1.fnName) + ": ") + o_1.what) + " may not hold: ") + src;
+        if ( a == "sat" ) {
+          const mres = this.runZ3(
+            this.script(o_1, true),
+            dir,
+            "verify-cex.smt2"
+          );
+          const m = this.model(o_1, mres[1]);
+          if ( m.length > 0 ) {
+            msg = ((msg + "  (counterexample: ") + m) + ")";
+          }
+        } else {
+          msg = ((msg + "  (z3: ") + a) + ")";
+        }
+        this.fail(o_1.node, msg);
+      }
+      i = i + 1;
+    };
   };
 }
 class ModuleFunctions  {
