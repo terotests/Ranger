@@ -583,6 +583,14 @@ class RustLower {
     return ((indexOf features f) >= 0)
   }
 
+  ; `(verus_keep_ghost)`, `(kani)`, ...: a cfg that only a verifier sets
+  ; (Verus, Kani, Creusot, Prusti). Ranger is none of them, so the item is
+  ; left out like `#[cfg(test)]` and rustc leaves it out too.
+  sfn verifierCfg:boolean (v:string) {
+    def names:[string] ([] _:string ("(verus_keep_ghost)" "(verus_only)" "(verus)" "(kani)" "(creusot)" "(prusti)"))
+    return ((indexOf names v) >= 0)
+  }
+
   ; `(feature="x")` -> x, else ""
   sfn featureOf:string (v:string) {
     if ((startsWith v "(feature=") == false) {
@@ -609,6 +617,11 @@ class RustLower {
       ; `pub use` of another crate's .rgr types (ranger::build, -rust-extern)
       ; that Ranger reads from the .rgr files themselves
       if ((a.name == "cfg") && ((join (strsplit a.value " ") "") == "(not(ranger))")) {
+        return false
+      }
+      ; `#[cfg(verus_keep_ghost)]`, `#[cfg(kani)]`, ...: specs, proofs and
+      ; harnesses that only a verifier builds (RustLower.verifierCfg)
+      if ((a.name == "cfg") && (RustLower.verifierCfg((join (strsplit a.value " ") "")))) {
         return false
       }
       ; `#[cfg(feature = "x")]` / `#[cfg(not(feature = "x"))]`: a Cargo
@@ -4906,6 +4919,11 @@ class RustLower {
   ; ------------------------------------------------------------ statements
 
   fn lowerStmt:void (st:RustNode) {
+    ; `#[cfg(verus_keep_ghost)] proof! { … }`, `#[cfg(test)] …`: a statement
+    ; that rustc leaves out is left out here too
+    if (((array_length st.attrs) > 0) && (false == (this.targetKeeps(st)))) {
+      return
+    }
     def k:string st.kind
     if (k == "let") {
       this.lowerLet(st)
