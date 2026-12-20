@@ -3,9 +3,9 @@
   "packages": {
     "evg": {
       "git": "https://github.com/terotests/evg.git",
-      "rev": "a42fac220b21cf8e37b5b0f49baa0e288f662121",
+      "rev": "b5d9bd6b6201d042eeb6ee18ce8edc412eb5286a",
       "subdir": "storm",
-      "sha256": "0d8aa0942a0d4d37ccc9f57f9857099cd4fd288f1c869c537d9b16eff5630f0a"
+      "sha256": "033558e87654f220397cd004be446f4f932d2245e26666bedb4bdf0306a47789"
     },
     "componentengine": {
       "git": "https://github.com/terotests/componentengine.git",
@@ -33,9 +33,9 @@
     },
     "image": {
       "git": "https://github.com/terotests/evg.git",
-      "rev": "a42fac220b21cf8e37b5b0f49baa0e288f662121",
+      "rev": "b5d9bd6b6201d042eeb6ee18ce8edc412eb5286a",
       "subdir": "image",
-      "sha256": "d1e8f4eb74447acc47f3c675a13e937ce59b3e6bb232096eb9a91cadce6c80f3"
+      "sha256": "b8f601eba87cef060c421b873508fa82cd7f25008e8e24c4d13dd55eb76b7333"
     }
   }
 }
