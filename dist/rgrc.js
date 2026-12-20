@@ -7879,6 +7879,15 @@ class RangerAppWriterContext  {
         break;
     };
     const twLang = this.getTargetLangName();
+    if ( twLang == "python" ) {
+      if ( input_word.length > 2 ) {
+        if ( input_word.substring(0, 2 ) == "__" ) {
+          if ( input_word.substring(input_word.length - 2, input_word.length ) != "__" ) {
+            return "_rg" + input_word;
+          }
+        }
+      }
+    }
     if ( twLang == "csharp" || twLang == "dart" ) {
       if ( input_word == "null" ) {
         return "_null";
@@ -14342,6 +14351,26 @@ class RangerProcessClass  {
     this.emitAssignProcessId(wr);
     wr.out("parent.__rangerTrackChild(this)", true);
     wr.out(regName + ".__singleton().track(this)", true);
+    wr.indent(-1);
+    wr.out("}", true);
+    wr.out(("fn __rangerAdoptRoot:" + cl.name) + " () {", true);
+    wr.indent(1);
+    wr.out("this.__rangerRegisterRoot()", true);
+    wr.out("return this", true);
+    wr.indent(-1);
+    wr.out("}", true);
+    wr.out(("fn __rangerAdoptChild:" + cl.name) + " (parent:RangerProcessBase) {", true);
+    wr.indent(1);
+    wr.out("if (parent.__rangerId != 0) {", true);
+    wr.indent(1);
+    wr.out("this.__rangerRegisterChild(parent)", true);
+    wr.indent(-1);
+    wr.out("} {", true);
+    wr.indent(1);
+    wr.out("this.__rangerRegisterRoot()", true);
+    wr.indent(-1);
+    wr.out("}", true);
+    wr.out("return this", true);
     wr.indent(-1);
     wr.out("}", true);
     wr.out("fn __rangerUnregister:void () {", true);
@@ -28928,6 +28957,7 @@ class RangerGenericClassWriter  {
     this.fmtMode = 0 - 1;
     this.unionIfaces = {};
     this.unionIfacesBuilt = false;
+    this.procNewBypass = false;
   }
   bindingPowerOf (opName) {
     if ( opName == "||" ) {
@@ -29958,10 +29988,36 @@ class RangerGenericClassWriter  {
     if ( procCl.is_process == false ) {
       return false;
     }
+    if ( this.procNewBypass ) {
+      return false;
+    }
     const pc = new RangerProcessCodegen();
     const lang = operatorsOf_15.getTargetLang_16(procNewCtx);
-    pc.writeWrappedNewCall(procNewNode, procNewCtx, outWr, lang, this);
+    if ( ((lang == "es6" || lang == "kotlin") || lang == "swift6") || lang == "swift3" ) {
+      pc.writeWrappedNewCall(procNewNode, procNewCtx, outWr, lang, this);
+      return true;
+    }
+    outWr.out("(", false);
+    this.procNewBypass = true;
+    this.writeNewCall(procNewNode, procNewCtx, outWr);
+    this.procNewBypass = false;
+    outWr.out(")", false);
+    outWr.out(this.processMemberSep(), false);
+    const procClU = procNewNode.clDesc;
+    if ( RangerProcessCodegen.isNamedProcess(procClU) == false ) {
+      if ( RangerProcessCodegen.isInProcessInstanceMethod(procNewCtx) ) {
+        outWr.out(((procNewCtx.transformMemberWord("__rangerAdoptChild") + "(") + this.processSelfRef()) + ")", false);
+        return true;
+      }
+    }
+    outWr.out(procNewCtx.transformMemberWord("__rangerAdoptRoot") + "()", false);
     return true;
+  };
+  processMemberSep () {
+    return ".";
+  };
+  processSelfRef () {
+    return "this";
   };
   genericClassRef (cl, ctx) {
     return cl.name;
@@ -37811,7 +37867,16 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
       }
     }
   };
+  processMemberSep () {
+    return "->";
+  };
+  processSelfRef () {
+    return "shared_from_this()";
+  };
   writeNewCall (node, ctx, wr) {
+    if ( this.tryWriteProcessNewCall(node, ctx, wr) ) {
+      return;
+    }
     if ( node.hasNewOper ) {
       const cl = node.clDesc;
       const fc = node.getSecond();
@@ -38579,10 +38644,10 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
           const variantCode = variantCodeOpt;
           if ( variantName.hasFlag("main") && variantCode.filename == ctx.getRootFile() ) {
             ctx.setCompilerSetting("mainclass", cl.name);
-            wr.out("int main(int argc, char* argv[]) {", true);
+            wr.out("int main(int __rg_argc, char* __rg_argv[]) {", true);
             wr.indent(1);
-            wr.out("__g_argc = argc;", true);
-            wr.out("__g_argv = argv;", true);
+            wr.out("__g_argc = __rg_argc;", true);
+            wr.out("__g_argv = __rg_argv;", true);
             const subCtx_3 = variant_2.fnCtx;
             subCtx_3.in_main = true;
             subCtx_3.is_function = true;
@@ -39935,7 +40000,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                 wr.out("Rc::new(RefCell::new(__self_rc.clone()))", false);
                 return;
               }
-              wr.out("__self_rc", false);
+              wr.out("__self_rc.clone()", false);
               return;
             }
           }
@@ -54792,7 +54857,12 @@ class RangerCSharpClassWriter  extends RangerGenericClassWriter {
         continue;
       }
       if ( variantName.hasFlag("main") ) {
-        wr.out("static void Main( string [] args ) {", true);
+        if ( cl.name == "Main" ) {
+          wr.out("static class __RangerEntry { static void Main( string [] args ) { __RangerMain(args); } }", true);
+          wr.out("static void __RangerMain( string [] args ) {", true);
+        } else {
+          wr.out("static void Main( string [] args ) {", true);
+        }
       } else {
         if ( variant.has_doc ) {
           const sDocWr = new RangerDocCommentWriter();
@@ -55981,7 +56051,7 @@ class RangerScalaClassWriter  extends RangerGenericClassWriter {
     let b_had_app = false;
     let app_obj;
     operatorsOf.forEach_24(cl.static_methods, ((item, index) => { 
-      if ( item.name != "main" ) {
+      if ( item.name != "main" && item.nameNode.hasFlag("main") == false ) {
         b_has_non_main_static = true;
       } else {
         b_had_app = true;
@@ -57491,7 +57561,13 @@ class RangerGolangClassWriter  extends RangerGenericClassWriter {
       }
     }
   };
+  processSelfRef () {
+    return this.thisName;
+  };
   writeNewCall (node, ctx, wr) {
+    if ( this.tryWriteProcessNewCall(node, ctx, wr) ) {
+      return;
+    }
     if ( node.hasNewOper ) {
       const cl = node.clDesc;
       const fc = node.getSecond();
@@ -59554,7 +59630,16 @@ class RangerPHPClassWriter  extends RangerGenericClassWriter {
       }
     }
   };
+  processMemberSep () {
+    return "->";
+  };
+  processSelfRef () {
+    return "$this";
+  };
   writeNewCall (node, ctx, wr) {
+    if ( this.tryWriteProcessNewCall(node, ctx, wr) ) {
+      return;
+    }
     if ( node.hasNewOper ) {
       const cl = node.clDesc;
       const fc = node.getSecond();
@@ -59686,6 +59771,35 @@ class RangerPHPClassWriter  extends RangerGenericClassWriter {
     wr.newline();
     wr.indent(-1);
     wr.out("}", true);
+    if ( cl.isSingletonClass() ) {
+      wr.out("private static $__singleton_instance = null;", true);
+      wr.out("public static function __singleton(", false);
+      let sgArgs = [];
+      if ( cl.has_constructor ) {
+        const sgc = cl.constructor_fn;
+        if ( (typeof(sgc) !== "undefined" && sgc != null )  ) {
+          const sgcF = sgc;
+          this.writeArgsDef(sgcF, ctx, wr);
+          // Loop start
+          for ( const sgArg of sgcF.params) {
+            if ( sgArg.nameNode.hasFlag("keyword") ) {
+              continue;
+            }
+            sgArgs.push("$" + sgArg.compiledName);
+          }
+        }
+      }
+      wr.out(") {", true);
+      wr.indent(1);
+      wr.out("if (self::$__singleton_instance === null) {", true);
+      wr.indent(1);
+      wr.out(((("self::$__singleton_instance = new " + cl.name) + "(") + sgArgs.join(", ")) + ");", true);
+      wr.indent(-1);
+      wr.out("}", true);
+      wr.out("return self::$__singleton_instance;", true);
+      wr.indent(-1);
+      wr.out("}", true);
+    }
     // Loop start
     for ( const variant of cl.static_methods) {
       const variantName = variant.nameNode;
@@ -60649,7 +60763,16 @@ class RangerPythonClassWriter  extends RangerGenericClassWriter {
       }
     }
   };
+  processMemberSep () {
+    return ".";
+  };
+  processSelfRef () {
+    return "self";
+  };
   writeNewCall (node, ctx, wr) {
+    if ( this.tryWriteProcessNewCall(node, ctx, wr) ) {
+      return;
+    }
     if ( node.hasNewOper ) {
       const cl = node.clDesc;
       const fc = node.getSecond();
@@ -95107,6 +95230,7 @@ class RustLower  {
     this.fileName = "";
     this.ownerGenerics = [];
     this.fnBoundTypes = {};
+    this.constGenerics = {};
     this.selfArgs = [];
     this.fnInstQueue = [];
     this.fnInstNames = {};
@@ -96954,6 +97078,9 @@ class RustLower  {
     let fnBound = {};
     // Loop start
     for ( const g of gp.kids) {
+      if ( g.kind == "const_param" ) {
+        this.constGenerics[g.name] = true;
+      }
       if ( g.kind == "type_param" ) {
         const bs = g.kid(0);
         let names = [];
@@ -102245,6 +102372,10 @@ class RustLower  {
       const fk1 = this.resolveItem(segs, "fn");
       if ( fk1 != "" ) {
         return this.fnValue(fk1, n);
+      }
+      if ( ( typeof(this.constGenerics[name] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.constGenerics, name) ) ) {
+        this.err(n, ("the const generic `" + name) + "` as a value is not in the Ranger subset of Rust: array lengths are erased, so use `len()` or pass the length as an argument");
+        return this.unit();
       }
       this.err(n, ("unknown name `" + name) + "`");
       return this.unit();

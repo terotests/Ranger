@@ -2196,7 +2196,7 @@ std::vector<int> rs_int_keys( const M & m ) {
       kotlin ( "ArrayList(" (e 1) ".keys)" )
       csharp ( "new System.Collections.Generic.List<int>(" (e 1) ".Keys)" )
       dart ( "(" (e 1) ").keys.toList()" )
-      scala ( "(" (e 1) ").keys.to[collection.mutable.ArrayBuffer]" )
+      scala ( "collection.mutable.ArrayBuffer((" (e 1) ").keys.toSeq: _*)" )
       php ( "array_keys(" (e 1) ")" )
       * ( "new ArrayList<>(" (e 1) ".keySet())" )
     }

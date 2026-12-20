@@ -1155,6 +1155,17 @@ class RangerAppWriterContext {
     ; one call, one local: two calls through the same handle in one expression
     ; are two live borrows of the same cell in Rust
     def twLang:string (this.getTargetLangName())
+    ; Python mangles `__name` inside a class body to `_Class__name`, so a
+    ; member like __rangerId read from another class is not found
+    if (twLang == "python") {
+      if ((strlen input_word) > 2) {
+        if ((substring input_word 0 2) == "__") {
+          if ((substring input_word ((strlen input_word) - 2) (strlen input_word)) != "__") {
+            return ("_rg" + input_word)
+          }
+        }
+      }
+    }
     if ((twLang == "csharp") || (twLang == "dart")) {
       if (input_word == "null") {
         return "_null"

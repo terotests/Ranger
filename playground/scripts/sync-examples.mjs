@@ -80,8 +80,14 @@ const RUST_EXAMPLES = [
   },
 ];
 
+/**
+ * The @process runtime runs on every target but Rust and Scala. Rust output
+ * hands a base-class handle where a registry expects the concrete class;
+ * Scala cannot compile RangerProcess.rgr (a for-loop with continue).
+ */
 const NO_SCALA_PROCESS = {
   scala: "Scala output cannot compile RangerProcess.rgr (for-loop with continue)",
+  rust: "the Rust output of the @process runtime does not compile yet",
 };
 
 export const EXAMPLES = [

@@ -1050,7 +1050,14 @@ class RangerCSharpClassWriter {
         continue
       }
       if (variantName.hasFlag("main")) {
-        wr.out('static void Main( string [] args ) {' true)
+        if (cl.name == "Main") {
+          ; C# refuses a member named like its enclosing type (CS0542), so a
+          ; class called Main keeps its entry point in a nested class.
+          wr.out('static class __RangerEntry { static void Main( string [] args ) { __RangerMain(args); } }' true)
+          wr.out('static void __RangerMain( string [] args ) {' true)
+        } {
+          wr.out('static void Main( string [] args ) {' true)
+        }
       } {
         if variant.has_doc {
           def sDocWr:RangerDocCommentWriter (new RangerDocCommentWriter)

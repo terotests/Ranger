@@ -188,6 +188,9 @@ Ranger refuses, with a message naming the alternative:
   them; `iter()`, `iter_mut()`, `enumerate()`, `chars()`, `bytes()` in a `for`
   are accepted from the start
 - `s.len()` on a string (D7)
+- a const generic used as a value (`fn f<const N: usize>(a: [i64; N]) -> usize { N }`):
+  `<const N: usize>` itself is accepted and the length erased, since `[T; N]` is a
+  growable array on every target; `a.len()` answers the length
 - macros other than the known ones (`println!`, `print!`, `format!`, `vec!`,
   `panic!`, `assert!`, `assert_eq!`, the prelude's)
 
