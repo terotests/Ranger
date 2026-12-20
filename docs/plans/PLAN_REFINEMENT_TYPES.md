@@ -409,3 +409,15 @@ output of every target is the same as for the program without them.
   invariant, non-decreasing spec recursion), spec.rs (27 obligations) and a
   broken `ranger::invariant!`.
 
+
+## 13. `-verify-all` (2026-12-20)
+
+Every function of the compiled file or crate is checked without specs; what
+cannot be proved is a warning (spec'd functions still fail the build).
+Implicit checks: bounds, division by zero, products within ±(2^53 − 1)
+(`-verify-overflow` adds `+` / `-`), sizes ≥ 0, `removeLast` on non-empty.
+Rust unsigned parameters are assumed in range (RustLower writes `assume` in
+verify mode only). `-verify-only=a,b` narrows by `Class.name`. Per-query Z3
+limit 3 s. Rust `/` and `%` (`rs_div` / `rs_rem`) are modelled. Error
+snippets now slice the source by bytes (CodeNode.getSource). User guide:
+[../VERIFY.md](../VERIFY.md).

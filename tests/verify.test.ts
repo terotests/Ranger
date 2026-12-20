@@ -164,6 +164,24 @@ describe("-verify", () => {
     expect(b.out).toContain("run_length: index in bounds may not hold: (buffer_get src i)");
   }, 180000);
 
+  it.skipIf(!Z3)("-verify-all checks every function without specs and warns", () => {
+    const c = compile("tests/fixtures/verify/nospec.rs", "es6", "nospec.js", ["-verify-all"]);
+    expect(c.ok, c.out).toBe(true);
+    const warns = c.out.split("\n").filter((l) => l.startsWith("warning:"));
+    expect(warns.length, c.out).toBe(2);
+    expect(c.out).toContain("last: index in bounds may not hold");
+    expect(c.out).toContain("half: idiv by a non-zero value may not hold");
+    // le16's reads are proved: its guard plus `p: usize` (p >= 0)
+    expect(c.out).not.toContain("le16:");
+    expect(c.out).toMatch(/-verify-all: 5 functions \(5 without a spec\), \d+ checks, \d+ proved, 2 warnings in 2 functions/);
+    expect(run("node", [c.file]).stdout).toBe("513 6 4\n");
+    // -verify-only narrows it to matching functions
+    const o = compile("tests/fixtures/verify/nospec.rs", "es6", "nospec_only.js", ["-verify-all", "-verify-only=half"]);
+    expect(o.ok, o.out).toBe(true);
+    expect(o.out).not.toContain("last:");
+    expect(o.out).toContain("half: idiv by a non-zero value may not hold");
+  }, 180000);
+
   it("without -verify the specs are taken off (es6)", () => {
     const c = compile(PROVED, "es6", "proved.js");
     expect(c.ok, c.out).toBe(true);

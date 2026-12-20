@@ -64,6 +64,10 @@ class RustLower {
   def nativeN:int 0
   ; the target being compiled for (`es6`, `cpp`, …), for `#[ranger::target]`
   def target:string ""
+  ; -verify / -verify-all: write what the checker may assume about the Rust
+  ; types (an unsigned parameter is >= 0); verifyAll: in every function
+  def verifyMode:boolean false
+  def verifyAll:boolean false
   ; C++ push_str: the appended text, when assignTo writes str_append
   def strPush:string ""
   ; Cargo features `#[cfg(feature = "x")]` sees: the crates' `[features]
@@ -666,6 +670,15 @@ class RustLower {
   }
 
   ; ------------------------------------------------------------- specs
+
+  fn hasSpecAttr:boolean (n:RustNode) {
+    for n.attrs a:RustNode ai {
+      if ((a.name == "ranger::spec") || (a.name == "spec")) {
+        return true
+      }
+    }
+    return false
+  }
 
   ; `a, b(c, d), e` split at the commas outside any bracket
   sfn splitTop:[string] (s:string) {
@@ -2245,6 +2258,10 @@ class RustLower {
         rp.name = ""
       }
       rp.ty = (this.typeOfIn((p.kid(1)) sigGen))
+      def utn:string (this.typeNameOf((p.kid(1))))
+      if ((utn == "u8") || (utn == "u16") || (utn == "u32") || (utn == "u64") || (utn == "usize")) {
+        rp.unsignedType = utn
+      }
       rp.boxed = (this.needsBox(rp.ty))
       ; C++ binds the caller's place to a `T&`: no box allocated per call
       if (rp.boxed && (target == "cpp") && (pat.kind == "pat_ident") && (false == (this.isRcString(rp.ty)))) {
@@ -4888,6 +4905,30 @@ class RustLower {
     def body:RustNode (node.kid(4))
     if (isFmt) {
       out.line("def rs__out:string \"\"")
+    }
+    ; what rustc guarantees about an unsigned parameter, for the checker
+    if (verifyMode && (verifyAll || (this.hasSpecAttr(node))) && (false == isFmt)) {
+      for f.params up:RsParam upi {
+        if ((up.unsignedType == "") || (up.boxed) || (up.mutref) || (false == (has scope.vars up.name))) {
+          continue
+        }
+        def ul:RsLocal (unwrap (get scope.vars up.name))
+        def hi:string ""
+        if (up.unsignedType == "u8") {
+          hi = "255"
+        }
+        if (up.unsignedType == "u16") {
+          hi = "65535"
+        }
+        if (up.unsignedType == "u32") {
+          hi = "4294967295"
+        }
+        if (hi == "") {
+          out.line((("assume (" + ul.rname) + " >= 0)"))
+        } {
+          out.line((((("assume (" + ul.rname) + " >= 0) (") + ul.rname) + " <= ") + hi + ")")
+        }
+      }
     }
     def saveSelfMut:boolean selfIsMut
     selfIsMut = (f.hasSelf && f.selfMut)

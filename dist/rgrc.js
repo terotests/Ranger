@@ -5226,9 +5226,15 @@ class CodeNode  {
   getSource () {
     if ( this.ep > this.sp ) {
       const source = this.code;
-      const start = this.sp;
-      const end = this.ep;
-      return source.code.substring(start, end );
+      const bytes = r_cb_enc.encode(source.code);
+      let end = this.ep;
+      if ( end > bytes.length ) {
+        end = bytes.length;
+      }
+      if ( this.sp >= end ) {
+        return "";
+      }
+      return r_cb_dec.slice(bytes, this.sp, end);
     }
     return "";
   };
@@ -24205,6 +24211,43 @@ class RangerFlowParser  {
     const h = f.vref;
     return (h == "invariant" || h == "decreases") || (h == "assert" || h == "assume");
   };
+  ReportAll (chk, checked) {
+    let fnsWarned = [];
+    let i = 0;
+    while (i < chk.warnings.length) {
+      const wn = chk.warnNodes[i];
+      let at = "";
+      if ( (typeof(wn.code) !== "undefined" && wn.code != null )  ) {
+        const sc = wn.code;
+        at = ((wn.getFilename() + ":") + (sc.getLine(wn.sp) + 1)) + ": ";
+      }
+      const w = chk.warnings[i];
+      console.log(("warning: " + at) + w);
+      const rest = w.substring(9, w.length );
+      const colon = rest.indexOf(":");
+      if ( colon > 0 ) {
+        const fname = rest.substring(0, colon );
+        if ( fnsWarned.indexOf(fname) < 0 ) {
+          fnsWarned.push(fname);
+        }
+      }
+      i = i + 1;
+    };
+    let autoN = 0;
+    // Loop start
+    for ( const f of chk.fns) {
+      if ( f.auto ) {
+        autoN = autoN + 1;
+      }
+    }
+    if ( checked == 0 ) {
+      return;
+    }
+    console.log(((((((((((("-verify-all: " + checked) + " functions (") + autoN) + " without a spec), ") + chk.obligations.length) + " checks, ") + (chk.obligations.length - chk.warnings.length)) + " proved, ") + chk.warnings.length) + " warnings in ") + fnsWarned.length) + " functions");
+    if ( chk.skipped.length > 0 ) {
+      console.log("-verify-all: partly checked (a construct the checker does not model): " + chk.skipped.join(", "));
+    }
+  };
   StripSpecStatements (node) {
     if ( node.has_spec_tail ) {
       this.StripSpecIn(node);
@@ -24269,7 +24312,11 @@ class RangerFlowParser  {
         specFn = this.hasSpecAnnotation(nm0);
       }
     }
-    if ( isFnNode && (node.has_spec_tail || specFn) ) {
+    let autoFn = false;
+    if ( ((isFnNode && false == (node.has_spec_tail || specFn)) && chk.checkAll) && head != "Constructor" ) {
+      autoFn = chk.wantsAuto(node, cls);
+    }
+    if ( isFnNode && ((node.has_spec_tail || specFn) || autoFn) ) {
       if ( (typeof(process.env["RANGER_VERIFY_DUMP"]) !== "undefined" && process.env["RANGER_VERIFY_DUMP"] != null )  ) {
         this.VerifyDump(node, "");
       }
@@ -24277,6 +24324,7 @@ class RangerFlowParser  {
       f.node = node;
       f.clsName = cls;
       f.isSpecFn = specFn;
+      f.auto = autoFn;
       let at = 1;
       if ( head == "static" && node.chlen() > 1 ) {
         at = 2;
@@ -24349,7 +24397,29 @@ class RangerFlowParser  {
     if ( chk.refines.length > 0 ) {
       this.ApplyRefines(node, chk.refines);
     }
-    if ( ctx.hasCompilerFlag("verify") ) {
+    const all = ctx.hasCompilerFlag("verify-all");
+    if ( ctx.hasCompilerFlag("verify") || all ) {
+      if ( all ) {
+        chk.checkAll = true;
+        chk.queryTimeout = "-t:3000";
+        chk.allSums = ctx.hasCompilerFlag("verify-overflow");
+        if ( (typeof(node.code) !== "undefined" && node.code != null )  ) {
+          chk.entryFile = node.getFilename();
+        }
+        const onlyS = ctx.getCompilerSetting("verify-only");
+        if ( onlyS != "" ) {
+          // Loop start
+          {
+            const __rg_list = onlyS.split(",");
+            for ( let osi = 0; osi < __rg_list.length; osi++) {
+              var os = __rg_list[osi];
+              if ( os.trim() != "" ) {
+                chk.only.push(os.trim());
+              }
+            }
+          }
+        }
+      }
       this.CollectSpecFns(node, "", chk);
       chk.defineSpecFns();
       let checked = 0;
@@ -24369,11 +24439,19 @@ class RangerFlowParser  {
         ctx.addError(chk.errorNodes[i], chk.errors[i]);
         i = i + 1;
       };
-      if ( chk.errors.length == 0 && chk.fns.length > 0 ) {
-        console.log(((("-verify: " + chk.obligations.length) + " obligations in ") + checked) + " functions proved");
+      if ( all ) {
+        this.ReportAll(chk, checked);
+      } else {
+        if ( chk.errors.length == 0 && chk.fns.length > 0 ) {
+          console.log(((("-verify: " + chk.obligations.length) + " obligations in ") + checked) + " functions proved");
+        }
       }
     }
-    this.StripSpecStatements(node);
+    if ( all ) {
+      this.StripSpecIn(node);
+    } else {
+      this.StripSpecStatements(node);
+    }
   };
   VerifyDump (node, indent) {
     let s = indent + "[";
@@ -26010,6 +26088,7 @@ class VfFn  {
     this.ppredOf = [];
     this.retSort = "";
     this.isSpecFn = false;
+    this.auto = false;
     this.smtName = "";
     this.requires = [];
     this.ensures = [];
@@ -26026,6 +26105,7 @@ class VfObligation  {
     this.what = "";
     this.fnName = "";
     this.watch = [];
+    this.auto = false;
   }
 }
 class VfSnap  {
@@ -26078,8 +26158,63 @@ class VfChecker  {
     this.loops = [];
     this.probing = false;
     this.z3Dir = "/tmp";
+    this.queryTimeout = "-t:10000";
+    this.failAuto = false;
+    this.solving = false;
+    this.warnings = [];
+    this.warnNodes = [];
+    this.skipped = [];
+    this.checkAll = false;
+    this.allSums = false;
+    this.entryFile = "";
+    this.only = [];
   }
+  squash (s) {
+    return s.split("_").join("").toLowerCase();
+  };
+  wantsAuto (fnNode, cls) {
+    if ( (fnNode.code == null) ) {
+      return false;
+    }
+    if ( fnNode.getFilename() != this.entryFile ) {
+      return false;
+    }
+    if ( this.only.length == 0 ) {
+      return true;
+    }
+    let at = 1;
+    if ( fnNode.isFirstVref("static") ) {
+      at = 2;
+    }
+    let nm = "";
+    if ( at < fnNode.children.length ) {
+      const nn = fnNode.children[at];
+      nm = nn.vref;
+    }
+    const full = this.squash(((cls + ".") + nm));
+    // Loop start
+    for ( const o of this.only) {
+      if ( full.indexOf(this.squash(o)) >= 0 ) {
+        return true;
+      }
+    }
+    return false;
+  };
   fail (node, msg) {
+    if ( this.failAuto ) {
+      if ( this.solving ) {
+        this.warnings.push(msg);
+        this.warnNodes.push(node);
+        return;
+      }
+      if ( (typeof(this.cur) !== "undefined" && this.cur != null )  ) {
+        const cf = this.cur;
+        if ( this.skipped.indexOf(cf.name) < 0 ) {
+          this.skipped.push(cf.name);
+        }
+      }
+      return;
+    }
     this.errors.push(msg);
     this.errorNodes.push(node);
   };
@@ -26170,6 +26305,7 @@ class VfChecker  {
     if ( (typeof(this.cur) !== "undefined" && this.cur != null )  ) {
       const f = this.cur;
       o.fnName = f.name;
+      o.auto = f.auto;
     }
     // Loop start
     for ( const w of this.watch) {
@@ -26355,6 +26491,12 @@ class VfChecker  {
     if ( ((op == "+" || op == "-") || (op == "*" || op == "idiv")) || op == "array_length" ) {
       return "Int";
     }
+    if ( (op == "rs_div" || op == "rs_rem") && cnt == 3 ) {
+      if ( this.sortOfExpr(n.children[1]) == "Int" ) {
+        return "Int";
+      }
+      return "";
+    }
     if ( op == "buffer_length" || op == "buffer_get" ) {
       return "Int";
     }
@@ -26422,6 +26564,9 @@ class VfChecker  {
     return none;
   };
   intRange (t, node) {
+    if ( (this.failAuto && false == this.allSums) && false == t.startsWith("(*") ) {
+      return t;
+    }
     if ( false == this.inSpec ) {
       this.oblige(
         ((("(and (<= (- 9007199254740991) " + t) + ") (<= ") + t) + " 9007199254740991))",
@@ -26646,7 +26791,7 @@ class VfChecker  {
         }
         return this.intRange((((((("(" + op) + " ") + l) + " ") + r) + ")"), n0);
       }
-      if ( op == "idiv" ) {
+      if ( (op == "idiv" || op == "rs_div") || op == "rs_rem" ) {
         if ( l == "" || r == "" ) {
           return "";
         }
@@ -26660,7 +26805,11 @@ class VfChecker  {
         const al = ((((("(ite (>= " + l) + " 0) ") + l) + " (- ") + l) + "))";
         const ar = ((((("(ite (>= " + r) + " 0) ") + r) + " (- ") + r) + "))";
         const q = ((("(div " + al) + " ") + ar) + ")";
-        return ((((((("(ite (= (>= " + l) + " 0) (> ") + r) + " 0)) ") + q) + " (- ") + q) + "))";
+        const tq = ((((((("(ite (= (>= " + l) + " 0) (> ") + r) + " 0)) ") + q) + " (- ") + q) + "))";
+        if ( op == "rs_rem" ) {
+          return ((((("(- " + l) + " (* ") + r) + " ") + tq) + "))";
+        }
+        return tq;
       }
     }
     const callee = this.findFn(op);
@@ -27505,6 +27654,17 @@ class VfChecker  {
     }
     return "";
   };
+  mentions (n, out) {
+    if ( false == n.expression && n.vref != "" ) {
+      if ( out.indexOf(n.vref) < 0 ) {
+        out.push(n.vref);
+      }
+    }
+    // Loop start
+    for ( const c of n.children) {
+      this.mentions(c, out);
+    }
+  };
   mkCand (kind, v, a, entry) {
     const c = new VfCand();
     c.kind = kind;
@@ -27577,12 +27737,12 @@ class VfChecker  {
     let mod = [];
     this.assigned(body, mod);
     let seqs = [];
+    let named = [];
+    this.mentions(st, named);
     // Loop start
-    {
-      const __rg_list = Object.keys(this.types);
-      for ( let ti = 0; ti < __rg_list.length; ti++) {
-        var tn = __rg_list[ti];
-        if ( this.isSeq(( Object.prototype.hasOwnProperty.call(this.types, tn) ? this.types[tn] : undefined )) && (( typeof(this.env[tn] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.env, tn) ) && false == tn.startsWith("rs__")) ) {
+    for ( const tn of named) {
+      if ( ( typeof(this.types[tn] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.types, tn) ) && ( typeof(this.env[tn] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.env, tn) ) ) {
+        if ( this.isSeq(( Object.prototype.hasOwnProperty.call(this.types, tn) ? this.types[tn] : undefined )) ) {
           seqs.push(tn);
         }
       }
@@ -27590,7 +27750,7 @@ class VfChecker  {
     let cands = [];
     // Loop start
     for ( const m of mod) {
-      if ( false == ( typeof(this.types[m] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.types, m) ) || m.startsWith("rs__") ) {
+      if ( false == ( typeof(this.types[m] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.types, m) ) ) {
         continue;
       }
       if ( false == ( typeof(this.env[m] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.env, m) ) ) {
@@ -27953,6 +28113,7 @@ class VfChecker  {
     };
   };
   checkFn (f) {
+    this.failAuto = f.auto;
     this.startFn(f);
     if ( (typeof(f.body) !== "undefined" && f.body != null )  ) {
       const b = f.body;
@@ -27961,6 +28122,7 @@ class VfChecker  {
     if ( f.retSort == "" && this.pc != "false" ) {
       this.checkEnsures("", f.node, "at its end");
     }
+    this.failAuto = false;
   };
   bodyTerm (stmts, from, f) {
     let i = from;
@@ -28139,7 +28301,7 @@ class VfChecker  {
     return "z3";
   };
   runZ3 (smt, dir, name) {
-    return this.runZ3t(smt, dir, name, "-t:10000");
+    return this.runZ3t(smt, dir, name, this.queryTimeout);
   };
   runZ3t (smt, dir, name, perQuery) {
     require("fs").writeFileSync( dir + "/"  + name, smt);
@@ -28234,9 +28396,11 @@ class VfChecker  {
       this.fail(o0.node, "-verify: z3 did not answer every query: " + why);
       return;
     }
+    this.solving = true;
     let i = 0;
     while (i < n) {
       const o_1 = this.obligations[i];
+      this.failAuto = o_1.auto;
       let a = answers[i];
       if ( a == "unknown" ) {
         const lres = this.runZ3(
@@ -28275,6 +28439,8 @@ class VfChecker  {
       }
       i = i + 1;
     };
+    this.failAuto = false;
+    this.solving = false;
   };
 }
 class ModuleFunctions  {
@@ -93524,6 +93690,7 @@ class RsParam  {
     this.pat = undefined;
     this.boxed = false;
     this.mutref = false;
+    this.unsignedType = "";
   }
 }
 RsParam.unknown = function() {
@@ -94964,6 +95131,8 @@ class RustLower  {
     this.jsonN = 0;
     this.nativeN = 0;
     this.target = "";
+    this.verifyMode = false;
+    this.verifyAll = false;
     this.strPush = "";
     this.features = [];
     this.noDefaultFeatures = false;
@@ -95374,6 +95543,15 @@ class RustLower  {
       }
     }
     return true;
+  };
+  hasSpecAttr (n) {
+    // Loop start
+    for ( const a of n.attrs) {
+      if ( a.name == "ranger::spec" || a.name == "spec" ) {
+        return true;
+      }
+    }
+    return false;
   };
   specExpr (text, at, expect) {
     const p = new RustParser(text);
@@ -96845,6 +97023,10 @@ class RustLower  {
         rp.name = "";
       }
       rp.ty = this.typeOfIn(p.kid(1), sigGen);
+      const utn = this.typeNameOf(p.kid(1));
+      if ( (((utn == "u8" || utn == "u16") || utn == "u32") || utn == "u64") || utn == "usize" ) {
+        rp.unsignedType = utn;
+      }
       rp.boxed = this.needsBox(rp.ty);
       if ( ((rp.boxed && this.target == "cpp") && pat.kind == "pat_ident") && false == this.isRcString(rp.ty) ) {
         rp.boxed = false;
@@ -99361,6 +99543,30 @@ class RustLower  {
     const body = node.kid(4);
     if ( isFmt ) {
       this.out.line("def rs__out:string \"\"");
+    }
+    if ( (this.verifyMode && (this.verifyAll || this.hasSpecAttr(node))) && false == isFmt ) {
+      // Loop start
+      for ( const up of f.params) {
+        if ( ((up.unsignedType == "" || up.boxed) || up.mutref) || false == ( typeof(this.scope.vars[up.name] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.scope.vars, up.name) ) ) {
+          continue;
+        }
+        const ul = ( Object.prototype.hasOwnProperty.call(this.scope.vars, up.name) ? this.scope.vars[up.name] : undefined );
+        let hi = "";
+        if ( up.unsignedType == "u8" ) {
+          hi = "255";
+        }
+        if ( up.unsignedType == "u16" ) {
+          hi = "65535";
+        }
+        if ( up.unsignedType == "u32" ) {
+          hi = "4294967295";
+        }
+        if ( hi == "" ) {
+          this.out.line(("assume (" + ul.rname) + " >= 0)");
+        } else {
+          this.out.line(((((("assume (" + ul.rname) + " >= 0) (") + ul.rname) + " <= ") + hi) + ")");
+        }
+      }
     }
     const saveSelfMut = this.selfIsMut;
     this.selfIsMut = f.hasSelf && f.selfMut;
@@ -108333,6 +108539,8 @@ class VirtualCompiler  {
     if ( RustLower.isRustFile(the_file) ) {
       rustOriginal = mainSource;
       const rl = new RustLower();
+      rl.verifyMode = ( typeof(params.flags["verify"] ) != "undefined" && Object.prototype.hasOwnProperty.call(params.flags, "verify") ) || ( typeof(params.flags["verify-all"] ) != "undefined" && Object.prototype.hasOwnProperty.call(params.flags, "verify-all") );
+      rl.verifyAll = ( typeof(params.flags["verify-all"] ) != "undefined" && Object.prototype.hasOwnProperty.call(params.flags, "verify-all") );
       const lowerLang = params.getParam("l");
       if ( (typeof(lowerLang) !== "undefined" && lowerLang != null )  ) {
         rl.setTarget(lowerLang);

@@ -62,6 +62,9 @@ class VfFn {
   def ppredOf:[int]
   def retSort:string ""
   def isSpecFn:boolean false
+  ; checked only because of -verify-all: no spec of its own, and what it
+  ; may not do is reported as a warning
+  def auto:boolean false
   def smtName:string ""
   def requires:[CodeNode]
   def ensures:[CodeNode]
@@ -79,6 +82,7 @@ class VfObligation {
   def what:string ""
   def fnName:string ""
   def watch:[string]
+  def auto:boolean false
 }
 
 ; the state of one path: a `break` waiting for the end of its loop
@@ -138,8 +142,71 @@ class VfChecker {
   ; recorded, not checked, and everything it adds is taken back
   def probing:boolean false
   def z3Dir:string "/tmp"
+  ; -verify-all: how long z3 may think about one query
+  def queryTimeout:string "-t:10000"
+  ; failures in a function checked only by -verify-all
+  def failAuto:boolean false
+  def solving:boolean false
+  def warnings:[string]
+  def warnNodes:[CodeNode]
+  ; -verify-all functions that use something the checker does not model
+  def skipped:[string]
+  ; -verify-all: every function of the file being compiled, or of those
+  ; whose class / name matches -verify-only=a,b
+  def checkAll:boolean false
+  ; -verify-overflow: -verify-all checks every + and - too
+  def allSums:boolean false
+  def entryFile:string ""
+  def only:[string]
+
+  fn squash:string (s:string) {
+    return (to_lowercase (join (strsplit s "_") ""))
+  }
+
+  fn wantsAuto:boolean (fnNode:CodeNode cls:string) {
+    if (null? fnNode.code) {
+      return false
+    }
+    if ((fnNode.getFilename()) != entryFile) {
+      return false
+    }
+    if ((array_length only) == 0) {
+      return true
+    }
+    def at:int 1
+    if (fnNode.isFirstVref("static")) {
+      at = 2
+    }
+    def nm:string ""
+    if (at < (array_length fnNode.children)) {
+      def nn:CodeNode (itemAt fnNode.children at)
+      nm = nn.vref
+    }
+    def full:string (this.squash((cls + "." + nm)))
+    for only o:string oi {
+      if ((indexOf full (this.squash(o))) >= 0) {
+        return true
+      }
+    }
+    return false
+  }
 
   fn fail:void (node:CodeNode msg:string) {
+    if failAuto {
+      if solving {
+        push warnings msg
+        push warnNodes node
+        return
+      }
+      ; a function nobody asked to prove: leave it out, do not fail
+      if (!null? cur) {
+        def cf:VfFn cur
+        if ((indexOf skipped cf.name) < 0) {
+          push skipped cf.name
+        }
+      }
+      return
+    }
     push errors msg
     push errorNodes node
   }
@@ -246,6 +313,7 @@ class VfChecker {
     if (!null? cur) {
       def f:VfFn cur
       o.fnName = f.name
+      o.auto = f.auto
     }
     for watch w:string wi {
       push o.watch w
@@ -446,6 +514,13 @@ class VfChecker {
     if ((((op == "+") || (op == "-")) || ((op == "*") || (op == "idiv"))) || (op == "array_length")) {
       return "Int"
     }
+    ; Rust's / and % of ints (of doubles they are not modelled)
+    if (((op == "rs_div") || (op == "rs_rem")) && (cnt == 3)) {
+      if ((this.sortOfExpr((itemAt n.children 1))) == "Int") {
+        return "Int"
+      }
+      return ""
+    }
     if ((op == "buffer_length") || (op == "buffer_get")) {
       return "Int"
     }
@@ -515,6 +590,12 @@ class VfChecker {
 
   ; `+ - *` on int: the result must stay exact on every target
   fn intRange:string (t:string node:CodeNode) {
+    ; a function without a spec (-verify-all): only products are checked by
+    ; default; a sum leaves the range only from such a product or from an
+    ; unknown 53-bit input, and those warnings would bury the rest
+    if (failAuto && (false == allSums) && (false == (startsWith t "(*"))) {
+      return t
+    }
     if (false == inSpec) {
       this.oblige(("(and (<= (- 9007199254740991) " + t + ") (<= " + t + " 9007199254740991))") node "int result within +-(2^53-1)")
     }
@@ -737,7 +818,7 @@ class VfChecker {
         }
         return (this.intRange(("(" + op + " " + l + " " + r + ")") n0))
       }
-      if (op == "idiv") {
+      if ((op == "idiv") || (op == "rs_div") || (op == "rs_rem")) {
         if ((l == "") || (r == "")) {
           return ""
         }
@@ -748,7 +829,12 @@ class VfChecker {
         def al:string ("(ite (>= " + l + " 0) " + l + " (- " + l + "))")
         def ar:string ("(ite (>= " + r + " 0) " + r + " (- " + r + "))")
         def q:string ("(div " + al + " " + ar + ")")
-        return ("(ite (= (>= " + l + " 0) (> " + r + " 0)) " + q + " (- " + q + "))")
+        def tq:string ("(ite (= (>= " + l + " 0) (> " + r + " 0)) " + q + " (- " + q + "))")
+        ; Rust's `%`: the remainder of the truncating division
+        if (op == "rs_rem") {
+          return ("(- " + l + " (* " + r + " " + tq + "))")
+        }
+        return tq
       }
     }
     ; a call to a function with a contract, or to a @(spec) function
@@ -1586,6 +1672,17 @@ class VfChecker {
     return ""
   }
 
+  fn mentions:void (n:CodeNode out:[string]) {
+    if ((false == n.expression) && (n.vref != "")) {
+      if ((indexOf out n.vref) < 0) {
+        push out n.vref
+      }
+    }
+    for n.children c:CodeNode i {
+      this.mentions(c out)
+    }
+  }
+
   fn mkCand:VfCand (kind:string v:string a:string entry:string) {
     def c:VfCand (new VfCand ())
     c.kind = kind
@@ -1654,15 +1751,19 @@ class VfChecker {
     def mod:[string]
     this.assigned(body mod)
     def seqs:[string]
-    for (keys types) tn:string ti {
-      ; not the lowering's temporaries: copies of other values
-      if ((this.isSeq((unwrap (get types tn)))) && ((has env tn) && (false == (startsWith tn "rs__")))) {
-        push seqs tn
+    ; the arrays the loop reads or measures
+    def named:[string]
+    this.mentions(st named)
+    for named tn:string ti {
+      if ((has types tn) && (has env tn)) {
+        if (this.isSeq((unwrap (get types tn)))) {
+          push seqs tn
+        }
       }
     }
     def cands:[VfCand]
     for mod m:string mi {
-      if ((false == (has types m)) || (startsWith m "rs__")) {
+      if (false == (has types m)) {
         continue
       }
       if (false == (has env m)) {
@@ -2027,6 +2128,7 @@ class VfChecker {
   }
 
   fn checkFn:void (f:VfFn) {
+    failAuto = f.auto
     this.startFn(f)
     if (!null? f.body) {
       def b:CodeNode f.body
@@ -2036,6 +2138,7 @@ class VfChecker {
     if ((f.retSort == "") && (pc != "false")) {
       this.checkEnsures("" (unwrap f.node) "at its end")
     }
+    failAuto = false
   }
 
   ; A @(spec) function as one SMT term: `def`s are bound, `if` with a
@@ -2228,7 +2331,7 @@ class VfChecker {
 
   ; [exit, stdout, stderr] of z3 on one script
   fn runZ3:[string] (smt:string dir:string name:string) {
-    return (this.runZ3t(smt dir name "-t:10000"))
+    return (this.runZ3t(smt dir name queryTimeout))
   }
 
   fn runZ3t:[string] (smt:string dir:string name:string perQuery:string) {
@@ -2319,9 +2422,11 @@ class VfChecker {
       this.fail((unwrap o0.node) ("-verify: z3 did not answer every query: " + why))
       return
     }
+    solving = true
     def i:int 0
     while (i < n) {
       def o:VfObligation (itemAt obligations i)
+      failAuto = o.auto
       def a:string (itemAt answers i)
       if (a == "unknown") {
         def lres:[string] (this.runZ3((this.script(o false true)) dir "verify-lean.smt2"))
@@ -2352,6 +2457,8 @@ class VfChecker {
       }
       i = i + 1
     }
+    failAuto = false
+    solving = false
   }
 }
 
@@ -2476,6 +2583,44 @@ extension RangerFlowParser {
 
   ; only inside functions with a spec tail: elsewhere `assert` may be a
   ; function of the program
+  ; -verify-all: each warning with its place, then the totals
+  fn ReportAll:void (chk:VfChecker checked:int) {
+    def fnsWarned:[string]
+    def i:int 0
+    while (i < (array_length chk.warnings)) {
+      def wn:CodeNode (itemAt chk.warnNodes i)
+      def at:string ""
+      if (!null? wn.code) {
+        def sc:SourceCode (unwrap wn.code)
+        at = ((wn.getFilename()) + ":" + ((sc.getLine(wn.sp)) + 1) + ": ")
+      }
+      def w:string (itemAt chk.warnings i)
+      print ("warning: " + at + w)
+      def rest:string (substring w 9 (strlen w))
+      def colon:int (indexOf rest ":")
+      if (colon > 0) {
+        def fname:string (substring rest 0 colon)
+        if ((indexOf fnsWarned fname) < 0) {
+          push fnsWarned fname
+        }
+      }
+      i = i + 1
+    }
+    def autoN:int 0
+    for chk.fns f:VfFn fi {
+      if f.auto {
+        autoN = autoN + 1
+      }
+    }
+    if (checked == 0) {
+      return
+    }
+    print ("-verify-all: " + checked + " functions (" + autoN + " without a spec), " + (array_length chk.obligations) + " checks, " + ((array_length chk.obligations) - (array_length chk.warnings)) + " proved, " + (array_length chk.warnings) + " warnings in " + (array_length fnsWarned) + " functions")
+    if ((array_length chk.skipped) > 0) {
+      print ("-verify-all: partly checked (a construct the checker does not model): " + (join chk.skipped ", "))
+    }
+  }
+
   fn StripSpecStatements:void (node@(lives):CodeNode) {
     if node.has_spec_tail {
       this.StripSpecIn(node)
@@ -2540,7 +2685,11 @@ extension RangerFlowParser {
         specFn = (this.hasSpecAnnotation(nm0))
       }
     }
-    if (isFnNode && (node.has_spec_tail || specFn)) {
+    def autoFn:boolean false
+    if (isFnNode && (false == (node.has_spec_tail || specFn)) && chk.checkAll && (head != "Constructor")) {
+      autoFn = (chk.wantsAuto(node cls))
+    }
+    if (isFnNode && ((node.has_spec_tail || specFn) || autoFn)) {
       if (!null? (env_var "RANGER_VERIFY_DUMP")) {
         this.VerifyDump(node "")
       }
@@ -2548,6 +2697,7 @@ extension RangerFlowParser {
       f.node = node
       f.clsName = cls
       f.isSpecFn = specFn
+      f.auto = autoFn
       def at:int 1
       if ((head == "static") && ((node.chlen()) > 1)) {
         at = 2
@@ -2613,7 +2763,24 @@ extension RangerFlowParser {
     if ((array_length chk.refines) > 0) {
       this.ApplyRefines(node chk.refines)
     }
-    if (ctx.hasCompilerFlag("verify")) {
+    def all:boolean (ctx.hasCompilerFlag("verify-all"))
+    if ((ctx.hasCompilerFlag("verify")) || all) {
+      if all {
+        chk.checkAll = true
+        chk.queryTimeout = "-t:3000"
+        chk.allSums = (ctx.hasCompilerFlag("verify-overflow"))
+        if (!null? node.code) {
+          chk.entryFile = (node.getFilename())
+        }
+        def onlyS:string (ctx.getCompilerSetting("verify-only"))
+        if (onlyS != "") {
+          for (strsplit onlyS ",") os:string osi {
+            if ((trim os) != "") {
+              push chk.only (trim os)
+            }
+          }
+        }
+      }
       this.CollectSpecFns(node "" chk)
       chk.defineSpecFns()
       def checked:int 0
@@ -2631,11 +2798,19 @@ extension RangerFlowParser {
         ctx.addError((itemAt chk.errorNodes i) (itemAt chk.errors i))
         i = i + 1
       }
-      if (((array_length chk.errors) == 0) && ((array_length chk.fns) > 0)) {
-        print ("-verify: " + (array_length chk.obligations) + " obligations in " + checked + " functions proved")
+      if all {
+        this.ReportAll(chk checked)
+      } {
+        if (((array_length chk.errors) == 0) && ((array_length chk.fns) > 0)) {
+          print ("-verify: " + (array_length chk.obligations) + " obligations in " + checked + " functions proved")
+        }
       }
     }
-    this.StripSpecStatements(node)
+    if all {
+      this.StripSpecIn(node)
+    } {
+      this.StripSpecStatements(node)
+    }
   }
 
   ; RANGER_VERIFY_DUMP=1: the tree of every function the checker reads
