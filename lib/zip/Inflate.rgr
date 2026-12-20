@@ -104,6 +104,10 @@ class InflateBitReader {
     def bitPos:int 0       ; Bits remaining in current byte (0 = need new byte)
     def currentByte:int 0
     def dataLength:int 0
+    ; Bits asked for after the input ran out. A whole stream never needs any;
+    ; a damaged one would otherwise decode zeros forever (fuzzed PNGs grew
+    ; the output until the allocation failed).
+    def overrun:int 0
     
     Constructor () {
     }
@@ -114,12 +118,14 @@ class InflateBitReader {
         dataLength = offset + length
         bitPos = 0
         currentByte = 0
+        overrun = 0
     }
     
     fn readBit:int () {
         ; DEFLATE reads bits LSB first (unlike JPEG which is MSB first)
         if (bitPos == 0) {
             if (bytePos >= dataLength) {
+                overrun = overrun + 1
                 return 0
             }
             currentByte = (buffer_get data bytePos)
@@ -155,6 +161,7 @@ class InflateBitReader {
     fn readByte:int () {
         this.alignToByte()
         if (bytePos >= dataLength) {
+            overrun = overrun + 1
             return 0
         }
         def b:int (buffer_get data bytePos)
@@ -445,7 +452,7 @@ class Inflate {
         this.buildFixedTables()
         
         def finalBlock:boolean false
-        while ((false == finalBlock)) {
+        while ((false == finalBlock) && (reader.overrun == 0)) {
             ; Read block header
             def bfinal:int (reader.readBit())
             def btype:int (reader.readBits(2))
@@ -464,7 +471,10 @@ class Inflate {
                 ; Dynamic Huffman codes
                 this.decompressDynamic()
             }
-            ; btype == 3 is reserved/error
+            if (btype == 3) {
+                ; reserved: the stream is damaged
+                finalBlock = true
+            }
         }
         
         return (this.finalOutput())
@@ -500,6 +510,10 @@ class Inflate {
         def done:boolean false
         while ((false == done)) {
             def sym:int (litLenTable.decode(reader))
+            if (reader.overrun > 0) {
+                ; input ended inside the block
+                return
+            }
             
             if (sym < 256) {
                 ; Literal byte
