@@ -120,6 +120,9 @@ extension RangerFlowParser {
     ; the `doc { … }` tails come off first, so nothing below this line sees a
     ; declaration node with two extra children
     this.DetachDocBlocks(node ctx)
+    ; `} spec { … }` tails come off the same way; -verify proves them first
+    ; (verify/FlowVerify.rgr, PLAN_REFINEMENT_TYPES.md)
+    this.VerifySpecs(node ctx)
     ; a form the target cannot express is refused here, before any writer can
     ; quietly write something else instead
     this.CheckTargetSupport(node ctx wr)

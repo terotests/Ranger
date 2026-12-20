@@ -1,0 +1,61 @@
+class Proofs {
+
+  sfn clamp:int (v:int lo:int hi:int) {
+    if (v < lo) {
+      return lo
+    }
+    if (v > hi) {
+      return hi
+    }
+    return v
+  } spec {
+    requires (lo <= hi)
+    ensures (lo <= result) (result <= hi)
+    ensures (implies ((lo <= v) && (v <= hi)) (result == v))
+  }
+
+  sfn maxOf:int (a:int b:int) {
+    def r:int a
+    if (b > a) {
+      r = b
+    }
+    return r
+  } spec {
+    ensures (result >= a) (result >= b)
+    ensures ((result == a) || (result == b))
+  }
+
+  sfn sumBelow:int (n:int) {
+    def s:int 0
+    def i:int 0
+    while (i < n) {
+      invariant (0 <= i) (i <= n) (((2 * s) + i) == (i * i)) (s <= (1000 * i))
+      decreases (n - i)
+      s = s + i
+      i = i + 1
+    }
+    return s
+  } spec {
+    requires (0 <= n) (n <= 1000)
+    ensures (((2 * result) + n) == (n * n))
+  }
+
+  sfn mid:int (lo:int hi:int) {
+    return (lo + (idiv (hi - lo) 2))
+  } spec {
+    requires (0 <= lo) (lo <= hi) (hi <= 1000000)
+    ensures (lo <= result) (result <= hi)
+  }
+
+  sfn useClamp:int (x:int) {
+    def c:int (Proofs.clamp(x 0 10))
+    assert (c <= 10)
+    return (Proofs.maxOf(c 3))
+  } spec {
+    ensures (3 <= result) (result <= 10)
+  }
+
+  sfn main:void () {
+    print ((Proofs.clamp(42 0 10)) + " " + (Proofs.maxOf(3 9)) + " " + (Proofs.sumBelow(10)) + " " + (Proofs.mid(0 9)) + " " + (Proofs.useClamp(-5)))
+  }
+}

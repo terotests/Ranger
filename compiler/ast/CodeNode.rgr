@@ -623,9 +623,17 @@ class CodeNode {
   fn getSource:string () {
     if (ep > sp)  {
       def source:SourceCode (unwrap code)
-      def start:int sp
+      ; sp / ep count UTF-8 bytes (SourceCode): slice the bytes, or every
+      ; multibyte character before the node shifts the text it returns
+      def bytes:charbuffer (to_charbuffer source.code)
       def end:int ep
-      return (substring source.code start end)
+      if (end > (length bytes)) {
+        end = (length bytes)
+      }
+      if (sp >= end) {
+        return ""
+      }
+      return (substring bytes sp end)
     }
     return ""
   }

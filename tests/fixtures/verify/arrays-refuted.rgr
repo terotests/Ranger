@@ -1,0 +1,70 @@
+; Each function breaks an array, loop, refinement or @(spec) rule;
+; -verify must refuse every one of them.
+refine Nat :int where (it >= 0)
+
+class Bad {
+
+  ; reads one past the end
+  sfn last:int (xs:[int]) {
+    return (itemAt xs (array_length xs))
+  } spec {
+    ensures true
+  }
+
+  ; a Nat that can go negative
+  sfn down:int (n:int) {
+    def k:Nat 0
+    k = (k + n)
+    return k
+  } spec {
+    requires (-1000 <= n) (n <= 1000)
+    ensures true
+  }
+
+  ; calls an index refinement with a bad index
+  sfn pick:int (xs:[int] i@(where (0 <= i) (i < (array_length xs))):int) {
+    return (itemAt xs i)
+  } spec {
+    ensures true
+  }
+
+  sfn callPick:int (xs:[int]) {
+    return (Bad.pick(xs 0))
+  } spec {
+    ensures true
+  }
+
+  ; removeLast on a possibly empty array
+  sfn drop:int (xs:[int]) {
+    removeLast xs
+    return (array_length xs)
+  } spec {
+    ensures true
+  }
+
+  ; the forall invariant is wrong: claims every element is positive
+  sfn allPos:int (xs:[int]) {
+    def n:int 0
+    for xs x:int i {
+      invariant (n == i) (forall k (0 <= k) (k < i) ((itemAt xs k) > 0))
+      n = n + 1
+    }
+    return n
+  } spec {
+    ensures true
+  }
+
+  ; a @(spec) function whose measure does not decrease
+  sfn loopy@(spec):int (n:int) {
+    if (n <= 0) {
+      return 0
+    }
+    return (Bad.loopy(n))
+  } spec {
+    decreases n
+  }
+
+  sfn main:void () {
+    print "x"
+  }
+}

@@ -795,6 +795,8 @@ class tester {
     if (RustLower.isRustFile(the_file)) {
       rustOriginal = mainSource
       def rl:RustLower (new RustLower())
+      rl.verifyMode = ((has params.flags "verify") || (has params.flags "verify-all"))
+      rl.verifyAll = (has params.flags "verify-all")
       ; `#[ranger::target(…)]` items are kept for the target being written
       def lowerLang@(optional):string (params.getParam("l"))
       if (!null? lowerLang) {

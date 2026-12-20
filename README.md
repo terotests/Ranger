@@ -1168,6 +1168,16 @@ class with no doc block is not opted into the API model and compiles exactly as
 it did before. Design and the remaining targets:
 [`PLAN_API_DOCS.md`](docs/plans/PLAN_API_DOCS.md).
 
+## Proving code safe: `-verify` and `-verify-all`
+
+`-verify` proves the contracts you write (`} spec { requires … ensures … }`,
+loop `invariant`s, `refine` types, `#[ranger::spec]` in `.rs`) with Z3 before
+any target is written, so one proof covers every target. `-verify-all` checks
+every function of your file or crate with no specs at all: indexes in bounds,
+no division by zero, no `int` overflow in products, no negative allocation.
+It reports what it cannot prove as warnings. On RangerPDF it found three
+crashes on hostile input. See [docs/VERIFY.md](docs/VERIFY.md).
+
 ## Types
 
 Type inference determines the type of local variables and class properties, or

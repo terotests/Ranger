@@ -182,6 +182,9 @@ class RsParam {
   def boxed:boolean false
   ; C++: the same `&mut` passed as a plain `T&` (@(mutref)) instead
   def mutref:boolean false
+  ; the Rust integer type was unsigned (`u8` … `usize`): its range, for
+  ; -verify ("" when signed or not an integer)
+  def unsignedType:string ""
 
   sfn unknown:RsParam () {
     return (new RsParam())

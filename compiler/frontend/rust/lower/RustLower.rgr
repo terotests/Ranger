@@ -66,6 +66,10 @@ class RustLower {
   def nativeN:int 0
   ; the target being compiled for (`es6`, `cpp`, …), for `#[ranger::target]`
   def target:string ""
+  ; -verify / -verify-all: write what the checker may assume about the Rust
+  ; types (an unsigned parameter is >= 0); verifyAll: in every function
+  def verifyMode:boolean false
+  def verifyAll:boolean false
   ; C++ push_str: the appended text, when assignTo writes str_append
   def strPush:string ""
   ; Cargo features `#[cfg(feature = "x")]` sees: the crates' `[features]
@@ -585,6 +589,14 @@ class RustLower {
     return ((indexOf features f) >= 0)
   }
 
+  ; `(verus_keep_ghost)`, `(kani)`, ...: a cfg that only a verifier sets
+  ; (Verus, Kani, Creusot, Prusti). Ranger is none of them, so the item is
+  ; left out like `#[cfg(test)]` and rustc leaves it out too.
+  sfn verifierCfg:boolean (v:string) {
+    def names:[string] ([] _:string ("(verus_keep_ghost)" "(verus_only)" "(verus)" "(kani)" "(creusot)" "(prusti)"))
+    return ((indexOf names v) >= 0)
+  }
+
   ; `(feature="x")` -> x, else ""
   sfn featureOf:string (v:string) {
     if ((startsWith v "(feature=") == false) {
@@ -611,6 +623,11 @@ class RustLower {
       ; `pub use` of another crate's .rgr types (ranger::build, -rust-extern)
       ; that Ranger reads from the .rgr files themselves
       if ((a.name == "cfg") && ((join (strsplit a.value " ") "") == "(not(ranger))")) {
+        return false
+      }
+      ; `#[cfg(verus_keep_ghost)]`, `#[cfg(kani)]`, ...: specs, proofs and
+      ; harnesses that only a verifier builds (RustLower.verifierCfg)
+      if ((a.name == "cfg") && (RustLower.verifierCfg((join (strsplit a.value " ") "")))) {
         return false
       }
       ; `#[cfg(feature = "x")]` / `#[cfg(not(feature = "x"))]`: a Cargo
@@ -652,6 +669,126 @@ class RustLower {
       }
     }
     return true
+  }
+
+  ; ------------------------------------------------------------- specs
+
+  fn hasSpecAttr:boolean (n:RustNode) {
+    for n.attrs a:RustNode ai {
+      if ((a.name == "ranger::spec") || (a.name == "spec")) {
+        return true
+      }
+    }
+    return false
+  }
+
+  ; `a, b(c, d), e` split at the commas outside any bracket
+  sfn splitTop:[string] (s:string) {
+    def parts:[string]
+    def depth:int 0
+    def start:int 0
+    def i:int 0
+    def n:int (strlen s)
+    while (i < n) {
+      def c:string (substring s i (i + 1))
+      if ((c == "(") || (c == "[") || (c == "{")) {
+        depth = depth + 1
+      }
+      if ((c == ")") || (c == "]") || (c == "}")) {
+        depth = depth - 1
+      }
+      if ((c == ",") && (depth == 0)) {
+        def piece:string (trim (substring s start i))
+        if (piece != "") {
+          push parts piece
+        }
+        start = i + 1
+      }
+      i = i + 1
+    }
+    def last:string (trim (substring s start n))
+    if (last != "") {
+      push parts last
+    }
+    return parts
+  }
+
+  ; One Rust expression of a spec, as Ranger text. Specs are pure: a lowering
+  ; that needs statements ahead of the expression is refused.
+  fn specExpr:string (text:string at:RustNode expect:RsType) {
+    def p:RustParser (new RustParser(text))
+    def e:RustNode (p.parseExpr())
+    if (((array_length p.errors) > 0) || (false == (p.atEnd()))) {
+      this.err(at (("the spec expression `" + text) + "` does not parse"))
+      return "true"
+    }
+    def saveOut:RustOut out
+    out = (new RustOut())
+    def v:RsExpr (this.lowerExpr(e expect))
+    def extra:int (array_length out.lines)
+    out = saveOut
+    if (extra > 0) {
+      this.err(at (("the spec expression `" + text) + "` is not a plain expression"))
+      return "true"
+    }
+    return v.code
+  }
+
+  ; `#[ranger::spec(requires(a, b), ensures(|r| c), decreases(n))]` on a
+  ; fn: the Ranger `spec { … }` tail (docs/plans/PLAN_REFINEMENT_TYPES.md §3),
+  ; checked by -verify. Lowered after the body, with the parameters in scope.
+  fn specTail:string (n:RustNode ret:RsType) {
+    def lines:[string]
+    for n.attrs a:RustNode ai {
+      if ((a.name != "ranger::spec") && (a.name != "spec")) {
+        continue
+      }
+      def inner:string (trim a.value)
+      if ((strlen inner) >= 2) {
+        inner = (substring inner 1 ((strlen inner) - 1))
+      }
+      def clauses:[string] (RustLower.splitTop(inner))
+      for clauses cl:string ci {
+        def op:int (indexOf cl "(")
+        if ((op < 0) || ((substring cl ((strlen cl) - 1) (strlen cl)) != ")")) {
+          this.err(a (("`" + cl) + "` in #[ranger::spec] is not requires(…), ensures(…) or decreases(…)"))
+          continue
+        }
+        def kind:string (trim (substring cl 0 op))
+        def body:string (substring cl (op + 1) ((strlen cl) - 1))
+        if ((kind != "requires") && (kind != "ensures") && (kind != "decreases")) {
+          this.err(a (("`" + kind) + "` in #[ranger::spec] is not requires, ensures or decreases"))
+          continue
+        }
+        def exprs:[string] (RustLower.splitTop(body))
+        def texts:[string]
+        for exprs ex:string ei {
+          def src:string ex
+          this.pushScope()
+          if ((kind == "ensures") && (startsWith src "|")) {
+            ; `|r| …`: r is the result
+            def afterBar:string (substring src 1 (strlen src))
+            def close:int ((indexOf afterBar "|") + 1)
+            if (close > 0) {
+              def rn:string (trim (substring src 1 close))
+              this.alias(rn "result" ret)
+              src = (trim (substring src (close + 1) (strlen src)))
+            }
+          }
+          def want:RsType (RsType.mk("bool"))
+          if (kind == "decreases") {
+            want = (RsType.mk("unknown"))
+          }
+          push texts (this.specExpr(src a want))
+          this.popScope()
+        }
+        push lines ((("    " + kind) + " ") + (join texts " "))
+      }
+    }
+    if ((array_length lines) == 0) {
+      return ""
+    }
+    return ((" spec {\n" + (join lines "\n")) + "\n  }")
   }
 
   sfn targetAlias:string (t:string) {
@@ -2126,6 +2263,10 @@ class RustLower {
         rp.name = ""
       }
       rp.ty = (this.typeOfIn((p.kid(1)) sigGen))
+      def utn:string (this.typeNameOf((p.kid(1))))
+      if ((utn == "u8") || (utn == "u16") || (utn == "u32") || (utn == "u64") || (utn == "usize")) {
+        rp.unsignedType = utn
+      }
       rp.boxed = (this.needsBox(rp.ty))
       ; C++ binds the caller's place to a `T&`: no box allocated per call
       if (rp.boxed && (target == "cpp") && (pat.kind == "pat_ident") && (false == (this.isRcString(rp.ty)))) {
@@ -4770,6 +4911,30 @@ class RustLower {
     if (isFmt) {
       out.line("def rs__out:string \"\"")
     }
+    ; what rustc guarantees about an unsigned parameter, for the checker
+    if (verifyMode && (verifyAll || (this.hasSpecAttr(node))) && (false == isFmt)) {
+      for f.params up:RsParam upi {
+        if ((up.unsignedType == "") || (up.boxed) || (up.mutref) || (false == (has scope.vars up.name))) {
+          continue
+        }
+        def ul:RsLocal (unwrap (get scope.vars up.name))
+        def hi:string ""
+        if (up.unsignedType == "u8") {
+          hi = "255"
+        }
+        if (up.unsignedType == "u16") {
+          hi = "65535"
+        }
+        if (up.unsignedType == "u32") {
+          hi = "4294967295"
+        }
+        if (hi == "") {
+          out.line((("assume (" + ul.rname) + " >= 0)"))
+        } {
+          out.line((((("assume (" + ul.rname) + " >= 0) (") + ul.rname) + " <= ") + hi + ")")
+        }
+      }
+    }
     def saveSelfMut:boolean selfIsMut
     selfIsMut = (f.hasSelf && f.selfMut)
     this.lowerBody(body fret)
@@ -4859,7 +5024,11 @@ class RustLower {
     if ((fnNameOverride == "") && (f.fromTrait == "") && (false == isFmt) && (!null? f.node)) {
       fnDoc = (this.docTail((unwrap f.node) "  "))
     }
-    push lines ("  }" + fnDoc)
+    def specT:string ""
+    if ((fnNameOverride == "") && (false == isFmt) && (!null? f.node)) {
+      specT = (this.specTail((unwrap f.node) fret))
+    }
+    push lines (("  }" + specT) + fnDoc)
     return (join lines "\n")
   }
 
@@ -4911,6 +5080,11 @@ class RustLower {
   ; ------------------------------------------------------------ statements
 
   fn lowerStmt:void (st:RustNode) {
+    ; `#[cfg(verus_keep_ghost)] proof! { … }`, `#[cfg(test)] …`: a statement
+    ; that rustc leaves out is left out here too
+    if (((array_length st.attrs) > 0) && (false == (this.targetKeeps(st)))) {
+      return
+    }
     def k:string st.kind
     if (k == "let") {
       this.lowerLet(st)
@@ -12091,6 +12265,34 @@ class RustLower {
         ; stderr is not part of what the parity tests compare
         out.line(("rs_eprint " + text))
       }
+      return true
+    }
+    ; `ranger::invariant!(a, b)`, `ranger::decreases!(n - i)`,
+    ; `ranger::spec_assert!(p)`, `ranger::spec_assume!(p)`: the -verify
+    ; statements; the prelude's macros expand to nothing for rustc
+    if ((name == "ranger::invariant") || (name == "ranger::decreases") || (name == "ranger::spec_assert") || (name == "ranger::spec_assume")) {
+      def word:string (substring name 8 (strlen name))
+      if (word == "spec_assert") {
+        word = "assert"
+      }
+      if (word == "spec_assume") {
+        word = "assume"
+      }
+      def want:RsType (RsType.mk("bool"))
+      if (word == "decreases") {
+        want = (RsType.mk("unknown"))
+      }
+      ; a path macro's arguments are kept as text: parse them here
+      def inner:string (trim m.value)
+      if ((startsWith inner "(") || (startsWith inner "[") || (startsWith inner "{")) {
+        inner = (substring inner 1 ((strlen inner) - 1))
+      }
+      def texts:[string]
+      def args:[string] (RustLower.splitTop(inner))
+      for args ax:string ki {
+        push texts (this.specExpr(ax m want))
+      }
+      out.line(((word + " ") + (join texts " ")))
       return true
     }
     if ((name == "assert") || (name == "debug_assert")) {

@@ -1,0 +1,2848 @@
+; SPDX-License-Identifier: MIT
+
+; -verify: contracts proved with Z3 before anything is lowered
+; (docs/plans/PLAN_REFINEMENT_TYPES.md).
+;
+; A function opts in with a `spec { … }` tail:
+;
+;   sfn clamp:int (v:int lo:int hi:int) {
+;     …
+;   } spec {
+;     requires (lo <= hi)
+;     ensures (lo <= result) (result <= hi)
+;   }
+;
+; Inside such a function a loop may start with `invariant p …` and
+; `decreases e`, and `assert p` / `assume p` are statements. A parameter or
+; local may carry `@(where p …)`; `refine Nat :int where (it >= 0)` names a
+; refinement (`n:Nat`, `i:Index@(xs)` for one with value parameters). A
+; function named `f@(spec)` is a pure function the specs may call. All of it
+; is taken off the tree here, in the collect pass, so no writer ever sees it:
+; the program each target gets is the same with or without -verify.
+;
+; With -verify every function with a spec is checked on its own (callees
+; through their contracts): `int` / `boolean` locals and parameters are SMT
+; terms, arrays of them SMT sequences, anything else a value the checker
+; knows nothing about. The obligations: preconditions of calls (and the
+; refinements of their parameters), postconditions at each return, loop
+; invariants on entry and after a turn (also at `continue`), `decreases`
+; going down and staying >= 0, indexes in bounds, `idiv` by non-zero,
+; `assert`, refinements of locals at every assignment, termination of
+; recursive `@(spec)` functions, and every `+ - *` on int staying within
+; +-(2^53 - 1), the range in which `int` is exact on every target (es6 keeps
+; it in a double). One Z3 run (`z3` on PATH, or RANGER_Z3) answers them all.
+
+; A refinement on a name: `@(where …)` (itName is the name itself) or a
+; `refine` type (itName "it", its value parameters bound to argNodes)
+class VfPred {
+  def node@(weak):CodeNode
+  def itName:string ""
+  def paramNames:[string]
+  def argNodes:[CodeNode]
+}
+
+; `refine Name (params) :base where p …`
+class VfRefine {
+  def name:string ""
+  def base:string ""
+  def paramNames:[string]
+  def preds:[CodeNode]
+}
+
+; One function with a `spec` tail, or a `@(spec)` function
+class VfFn {
+  def name:string ""
+  def clsName:string ""
+  def node@(weak):CodeNode
+  def body@(weak):CodeNode
+  def params:[string]
+  def psorts:[string]
+  def pelems:[boolean]
+  def ppreds:[VfPred]
+  def ppredOf:[int]
+  def retSort:string ""
+  def isSpecFn:boolean false
+  ; checked only because of -verify-all: no spec of its own, and what it
+  ; may not do is reported as a warning
+  def auto:boolean false
+  def smtName:string ""
+  def requires:[CodeNode]
+  def ensures:[CodeNode]
+  def decreases:[CodeNode]
+}
+
+; One thing to prove: under the facts known so far and the path condition,
+; `goal` holds
+class VfObligation {
+  def goal:string ""
+  def pc:string ""
+  def factStart:int 0
+  def factCount:int 0
+  def node@(weak):CodeNode
+  def what:string ""
+  def fnName:string ""
+  def watch:[string]
+  def auto:boolean false
+}
+
+; the state of one path: a `break` waiting for the end of its loop
+class VfSnap {
+  def pc:string ""
+  def env:[string:string]
+}
+
+class VfLoop {
+  def inv:[CodeNode]
+  def decNode@(weak optional):CodeNode
+  def decTerm:string ""
+  def idxName:string ""
+  def idxTerm:string ""
+  def breaks:[VfSnap]
+  ; the states at the end of each turn, while inferring invariants
+  def probeEnds:[VfSnap]
+}
+
+; A candidate loop invariant, tried by VfChecker.inferInvariants: `kind` of
+; the int local `v`, the array `a` and the value `entry` it had before the
+; loop.
+class VfCand {
+  def kind:string ""
+  def v:string ""
+  def a:string ""
+  def entry:string ""
+}
+
+class VfChecker {
+  def fns:[VfFn]
+  def refines:[VfRefine]
+  def defs:[string]
+  def decls:[string]
+  def facts:[string]
+  def obligations:[VfObligation]
+  def counter:int 0
+  def errors:[string]
+  def errorNodes:[CodeNode]
+
+  ; per function
+  def cur@(weak optional):VfFn
+  def env:[string:string]
+  def types:[string:string]
+  def elemKnown:[string:boolean]
+  def preds:[string:[VfPred]]
+  def env0:[string:string]
+  def pc:string "true"
+  ; each function is proved from its own facts only: an unsatisfiable
+  ; contract met in one function must not make another one vacuous
+  def fnFactStart:int 0
+  def resultTerm:string ""
+  def inSpec:boolean false
+  def watch:[string]
+  def loops:[VfLoop]
+  ; executing a loop body only to find its invariants: ends of turns are
+  ; recorded, not checked, and everything it adds is taken back
+  def probing:boolean false
+  def z3Dir:string "/tmp"
+  ; -verify-all: how long z3 may think about one query
+  def queryTimeout:string "-t:10000"
+  ; failures in a function checked only by -verify-all
+  def failAuto:boolean false
+  def solving:boolean false
+  def warnings:[string]
+  def warnNodes:[CodeNode]
+  ; -verify-all functions that use something the checker does not model
+  def skipped:[string]
+  ; -verify-all: every function of the file being compiled, or of those
+  ; whose class / name matches -verify-only=a,b
+  def checkAll:boolean false
+  ; -verify-overflow: -verify-all checks every + and - too
+  def allSums:boolean false
+  def entryFile:string ""
+  def only:[string]
+
+  fn squash:string (s:string) {
+    return (to_lowercase (join (strsplit s "_") ""))
+  }
+
+  fn wantsAuto:boolean (fnNode:CodeNode cls:string) {
+    if (null? fnNode.code) {
+      return false
+    }
+    if ((fnNode.getFilename()) != entryFile) {
+      return false
+    }
+    if ((array_length only) == 0) {
+      return true
+    }
+    def at:int 1
+    if (fnNode.isFirstVref("static")) {
+      at = 2
+    }
+    def nm:string ""
+    if (at < (array_length fnNode.children)) {
+      def nn:CodeNode (itemAt fnNode.children at)
+      nm = nn.vref
+    }
+    def full:string (this.squash((cls + "." + nm)))
+    for only o:string oi {
+      if ((indexOf full (this.squash(o))) >= 0) {
+        return true
+      }
+    }
+    return false
+  }
+
+  fn fail:void (node:CodeNode msg:string) {
+    if failAuto {
+      if solving {
+        push warnings msg
+        push warnNodes node
+        return
+      }
+      ; a function nobody asked to prove: leave it out, do not fail
+      if (!null? cur) {
+        def cf:VfFn cur
+        if ((indexOf skipped cf.name) < 0) {
+          push skipped cf.name
+        }
+      }
+      return
+    }
+    push errors msg
+    push errorNodes node
+  }
+
+  fn fresh:string (base:string sort:string) {
+    counter = counter + 1
+    def nm:string ("v_" + (this.clean(base)) + "_" + counter)
+    push decls ("(declare-const " + nm + " " + sort + ")")
+    ; no target holds a longer array: Java, Kotlin and C# index with a
+    ; 32-bit int
+    if (this.isSeq(sort)) {
+      this.fact(("(<= (seq.len " + nm + ") 2147483647)"))
+    }
+    return nm
+  }
+
+  fn clean:string (s:string) {
+    def out:string ""
+    def i:int 0
+    def n:int (strlen s)
+    while (i < n) {
+      def c:char (charAt s i)
+      def ok:boolean false
+      if ((c >= 97) && (c <= 122)) {
+        ok = true
+      }
+      if ((c >= 65) && (c <= 90)) {
+        ok = true
+      }
+      if ((c >= 48) && (c <= 57)) {
+        ok = true
+      }
+      if ok {
+        out = out + (substring s i (i + 1))
+      } {
+        out = out + "_"
+      }
+      i = i + 1
+    }
+    return out
+  }
+
+  fn isSeq:boolean (sort:string) {
+    return (startsWith sort "(Seq")
+  }
+
+  fn elemSortOf:string (sort:string) {
+    if (sort == "(Seq Bool)") {
+      return "Bool"
+    }
+    return "Int"
+  }
+
+  ; the SMT sort of a declared name: Int, Bool, (Seq Int), (Seq Bool) or ""
+  fn sortOfDecl:string (v:CodeNode) {
+    if (v.value_type == RangerNodeType.Array) {
+      if (v.array_type == "boolean") {
+        return "(Seq Bool)"
+      }
+      return "(Seq Int)"
+    }
+    ; a `buffer` (Rust Vec<u8>): a sequence of bytes 0 … 255
+    if (v.type_name == "buffer") {
+      return "(Seq Int)"
+    }
+    return (this.sortOfName(v.type_name))
+  }
+
+  fn sortOfName:string (t:string) {
+    if (t == "int") {
+      return "Int"
+    }
+    if (t == "boolean") {
+      return "Bool"
+    }
+    if (t == "buffer") {
+      return "(Seq Int)"
+    }
+    return ""
+  }
+
+  ; are the elements of an array declaration modelled
+  fn elemOfDecl:boolean (v:CodeNode) {
+    return (((v.array_type == "int") || (v.array_type == "boolean")) || (v.type_name == "buffer"))
+  }
+
+  fn fact:void (f:string) {
+    push facts ("(assert " + f + ")")
+  }
+
+  ; a fact that holds on the current path only
+  fn factOnPath:void (f:string) {
+    this.fact(("(=> " + pc + " " + f + ")"))
+  }
+
+  fn oblige:void (goal:string node:CodeNode what:string) {
+    def o:VfObligation (new VfObligation ())
+    o.goal = goal
+    o.pc = pc
+    o.factStart = fnFactStart
+    o.factCount = (array_length facts)
+    o.node = node
+    o.what = what
+    if (!null? cur) {
+      def f:VfFn cur
+      o.fnName = f.name
+      o.auto = f.auto
+    }
+    for watch w:string wi {
+      push o.watch w
+    }
+    push obligations o
+  }
+
+  fn findRefine@(optional):VfRefine (name:string) {
+    for refines r:VfRefine i {
+      if (r.name == name) {
+        def hit@(optional):VfRefine r
+        return hit
+      }
+    }
+    def none@(optional):VfRefine
+    return none
+  }
+
+  ; the refinements written on a declared name: `@(where …)` and a
+  ; `refine` type
+  fn predsOfDecl:[VfPred] (v:CodeNode) {
+    def out:[VfPred]
+    if v.has_vref_annotation {
+      if (!null? v.vref_annotation) {
+        def an:CodeNode v.vref_annotation
+        this.wherePreds(an v.vref out)
+      }
+    }
+    if ((strlen v.vf_refine) > 0) {
+      def rOpt@(optional):VfRefine (this.findRefine(v.vf_refine))
+      if (!null? rOpt) {
+        def r:VfRefine (unwrap rOpt)
+        for r.preds rp:CodeNode ri {
+          def p:VfPred (new VfPred ())
+          p.node = rp
+          p.itName = "it"
+          for r.paramNames pn:string pi {
+            push p.paramNames pn
+          }
+          if (!null? v.vf_refine_args) {
+            def an2:CodeNode v.vf_refine_args
+            for an2.children a:CodeNode ai {
+              push p.argNodes a
+            }
+          }
+          push out p
+        }
+      }
+    }
+    return out
+  }
+
+  ; `(where p q)` inside an annotation list, at any depth
+  fn wherePreds:void (an:CodeNode name:string out:[VfPred]) {
+    if ((array_length an.children) > 0) {
+      def f:CodeNode (itemAt an.children 0)
+      if ((false == f.expression) && (f.vref == "where")) {
+        def k:int 1
+        while (k < (array_length an.children)) {
+          def p:VfPred (new VfPred ())
+          p.node = (itemAt an.children k)
+          p.itName = name
+          push out p
+          k = k + 1
+        }
+        return
+      }
+    }
+    for an.children c:CodeNode i {
+      if c.expression {
+        this.wherePreds(c name out)
+      }
+    }
+  }
+
+  ; the term of a refinement of a name whose value is `term`
+  fn predTerm:string (p:VfPred term:string) {
+    def save:[string:string] env
+    def tmp:[string:string] (this.copyMap(env))
+    def i:int 0
+    while (i < (array_length p.paramNames)) {
+      if (i < (array_length p.argNodes)) {
+        set tmp (itemAt p.paramNames i) (this.specTerm((itemAt p.argNodes i)))
+      }
+      i = i + 1
+    }
+    set tmp p.itName term
+    env = tmp
+    def t:string (this.specTerm((unwrap p.node)))
+    env = save
+    return t
+  }
+
+  ; ---------------------------------------------------------------------
+  ; expressions
+  ; ---------------------------------------------------------------------
+
+  ; the prefix node of an infix expression, or the node itself
+  fn unInfix:CodeNode (n:CodeNode) {
+    if n.infix_operator {
+      if (!null? n.infix_node) {
+        def inn:CodeNode n.infix_node
+        return inn
+      }
+    }
+    return n
+  }
+
+  fn intLit:string (v:int) {
+    if (v < 0) {
+      return ("(- " + (0 - v) + ")")
+    }
+    return ("" + v)
+  }
+
+  fn varTerm:string (name:string) {
+    if (inSpec && (name == "result")) {
+      return resultTerm
+    }
+    if (has env name) {
+      def t:string (unwrap (get env name))
+      return t
+    }
+    return ""
+  }
+
+  fn varSort:string (name:string) {
+    if (inSpec && (name == "result")) {
+      if (!null? cur) {
+        def f:VfFn cur
+        return f.retSort
+      }
+    }
+    if (has types name) {
+      def t:string (unwrap (get types name))
+      return t
+    }
+    return ""
+  }
+
+  fn isCmp:boolean (op:string) {
+    return ((((op == "<") || (op == "<=")) || ((op == ">") || (op == ">="))) || ((op == "==") || (op == "!=")))
+  }
+
+  ; the variable name an array expression is, or ""
+  fn arrayVar:string (n0:CodeNode) {
+    def n:CodeNode (this.unInfix(n0))
+    if (false == n.expression) {
+      def s:string (this.varSort(n.vref))
+      if (this.isSeq(s)) {
+        return n.vref
+      }
+      return ""
+    }
+    if ((array_length n.children) == 1) {
+      def c:CodeNode (itemAt n.children 0)
+      return (this.arrayVar(c))
+    }
+    return ""
+  }
+
+  ; Bool, Int, (Seq …) or "" (not modelled)
+  fn sortOfExpr:string (n0:CodeNode) {
+    def n:CodeNode (this.unInfix(n0))
+    if (false == n.expression) {
+      if (n.value_type == RangerNodeType.Integer) {
+        return "Int"
+      }
+      if (n.value_type == RangerNodeType.Boolean) {
+        return "Bool"
+      }
+      if ((n.vref == "true") || (n.vref == "false")) {
+        return "Bool"
+      }
+      return (this.varSort(n.vref))
+    }
+    def cnt:int (array_length n.children)
+    if (cnt == 0) {
+      return ""
+    }
+    def first:CodeNode (itemAt n.children 0)
+    if first.expression {
+      if (cnt == 1) {
+        return (this.sortOfExpr(first))
+      }
+      return ""
+    }
+    def op:string first.vref
+    if (cnt == 1) {
+      def vs:string (this.sortOfExpr(first))
+      if (vs != "") {
+        return vs
+      }
+    }
+    if ((((op == "&&") || (op == "||")) || ((op == "!") || (op == "implies"))) || (((op == "forall") || (op == "exists")) || (this.isCmp(op)))) {
+      return "Bool"
+    }
+    if ((((op == "+") || (op == "-")) || ((op == "*") || (op == "idiv"))) || (op == "array_length")) {
+      return "Int"
+    }
+    ; Rust's / and % of ints (of doubles they are not modelled)
+    if (((op == "rs_div") || (op == "rs_rem")) && (cnt == 3)) {
+      if ((this.sortOfExpr((itemAt n.children 1))) == "Int") {
+        return "Int"
+      }
+      return ""
+    }
+    if ((op == "buffer_length") || (op == "buffer_get")) {
+      return "Int"
+    }
+    if (((op == "buffer_alloc") || (op == "rs_bytes_push")) || (op == "RsBytes.filled")) {
+      return "(Seq Int)"
+    }
+    if (op == "[]") {
+      if (cnt >= 2) {
+        if ((this.sortOfExpr((itemAt n.children 1))) == "Bool") {
+          return "(Seq Bool)"
+        }
+      }
+      return "(Seq Int)"
+    }
+    if ((op == "itemAt") && (cnt == 3)) {
+      def av:string (this.arrayVar((itemAt n.children 1)))
+      if ((av != "") && (has elemKnown av)) {
+        return (this.elemSortOf((this.varSort(av))))
+      }
+      return ""
+    }
+    if ((op == "?") && (cnt == 4)) {
+      return (this.sortOfExpr((itemAt n.children 2)))
+    }
+    if ((op == "old") && (cnt == 2)) {
+      return (this.sortOfExpr((itemAt n.children 1)))
+    }
+    def callee@(optional):VfFn (this.findFn(op))
+    if (!null? callee) {
+      def cf:VfFn callee
+      return cf.retSort
+    }
+    return ""
+  }
+
+  fn findFn@(optional):VfFn (callName:string) {
+    def parts:[string] (strsplit callName ".")
+    def last:string (itemAt parts ((array_length parts) - 1))
+    def owner:string ""
+    if ((array_length parts) >= 2) {
+      owner = (itemAt parts ((array_length parts) - 2))
+    }
+    def curCls:string ""
+    if (!null? cur) {
+      def cf:VfFn cur
+      curCls = cf.clsName
+    }
+    for fns f:VfFn i {
+      if (f.name != last) {
+        continue
+      }
+      if ((owner == "") || (owner == "this")) {
+        if (f.clsName == curCls) {
+          def hit@(optional):VfFn f
+          return hit
+        }
+        continue
+      }
+      if (f.clsName == owner) {
+        def hit2@(optional):VfFn f
+        return hit2
+      }
+    }
+    def none@(optional):VfFn
+    return none
+  }
+
+  ; `+ - *` on int: the result must stay exact on every target
+  fn intRange:string (t:string node:CodeNode) {
+    ; a function without a spec (-verify-all): only products are checked by
+    ; default; a sum leaves the range only from such a product or from an
+    ; unknown 53-bit input, and those warnings would bury the rest
+    if (failAuto && (false == allSums) && (false == (startsWith t "(*"))) {
+      return t
+    }
+    if (false == inSpec) {
+      this.oblige(("(and (<= (- 9007199254740991) " + t + ") (<= " + t + " 9007199254740991))") node "int result within +-(2^53-1)")
+    }
+    return t
+  }
+
+  fn inBounds:void (seqT:string idx:string node:CodeNode) {
+    if (false == inSpec) {
+      this.oblige(("(and (<= 0 " + idx + ") (< " + idx + " (seq.len " + seqT + ")))") node "index in bounds")
+    }
+  }
+
+  ; The SMT term of an expression, or "" when it is not modelled.
+  fn tr:string (n0:CodeNode) {
+    def n:CodeNode (this.unInfix(n0))
+    if (false == n.expression) {
+      if (n.value_type == RangerNodeType.Integer) {
+        return (this.intLit(n.int_value))
+      }
+      if (n.value_type == RangerNodeType.Boolean) {
+        if n.boolean_value {
+          return "true"
+        }
+        return "false"
+      }
+      if ((n.vref == "true") || (n.vref == "false")) {
+        return n.vref
+      }
+      return (this.varTerm(n.vref))
+    }
+    def cnt:int (array_length n.children)
+    if (cnt == 0) {
+      return ""
+    }
+    def first:CodeNode (itemAt n.children 0)
+    if first.expression {
+      if (cnt == 1) {
+        return (this.tr(first))
+      }
+      return ""
+    }
+    def op:string first.vref
+    if (cnt == 1) {
+      def vt:string (this.tr(first))
+      if (vt != "") {
+        return vt
+      }
+    }
+    if ((op == "!") && (cnt == 2)) {
+      def a:string (this.tr((itemAt n.children 1)))
+      if (a == "") {
+        return ""
+      }
+      return ("(not " + a + ")")
+    }
+    if ((op == "-") && (cnt == 2)) {
+      def a:string (this.tr((itemAt n.children 1)))
+      if (a == "") {
+        return ""
+      }
+      return (this.intRange(("(- " + a + ")") n0))
+    }
+    if ((op == "?") && (cnt == 4)) {
+      def c:string (this.tr((itemAt n.children 1)))
+      def a:string (this.tr((itemAt n.children 2)))
+      def b:string (this.tr((itemAt n.children 3)))
+      if (((c == "") || (a == "")) || (b == "")) {
+        return ""
+      }
+      return ("(ite " + c + " " + a + " " + b + ")")
+    }
+    if ((op == "old") && (cnt == 2)) {
+      def arg:CodeNode (this.unInfix((itemAt n.children 1)))
+      def nm:string arg.vref
+      if (arg.expression && ((array_length arg.children) == 1)) {
+        def a0:CodeNode (itemAt arg.children 0)
+        nm = a0.vref
+      }
+      if (has env0 nm) {
+        def t0:string (unwrap (get env0 nm))
+        return t0
+      }
+      return ""
+    }
+    if ((op == "array_length") && (cnt == 2)) {
+      def s:string (this.tr((itemAt n.children 1)))
+      if ((s == "") || (false == (this.isSeq((this.sortOfExpr((itemAt n.children 1))))))) {
+        return ""
+      }
+      return ("(seq.len " + s + ")")
+    }
+    if ((op == "buffer_length") && (cnt == 2)) {
+      def bs:string (this.tr((itemAt n.children 1)))
+      if (bs == "") {
+        return ""
+      }
+      return ("(seq.len " + bs + ")")
+    }
+    ; a byte read: in bounds, and the value is 0 … 255
+    if ((op == "buffer_get") && (cnt == 3)) {
+      def bs2:string (this.tr((itemAt n.children 1)))
+      def bix:string (this.tr((itemAt n.children 2)))
+      if ((bs2 == "") || (bix == "")) {
+        return ""
+      }
+      this.inBounds(bs2 bix n0)
+      def bt:string ("(seq.nth " + bs2 + " " + bix + ")")
+      this.fact(("(=> (and (<= 0 " + bix + ") (< " + bix + " (seq.len " + bs2 + "))) (and (<= 0 " + bt + ") (<= " + bt + " 255)))"))
+      return bt
+    }
+    if ((op == "rs_bytes_push") && (cnt == 3)) {
+      def pb:string (this.tr((itemAt n.children 1)))
+      def pv:string (this.tr((itemAt n.children 2)))
+      if (pb == "") {
+        return ""
+      }
+      if (pv == "") {
+        pv = (this.fresh("byte" "Int"))
+      }
+      return ("(seq.++ " + pb + " (seq.unit " + pv + "))")
+    }
+    ; a new buffer of n bytes
+    if ((((op == "buffer_alloc") && (cnt == 2)) || (op == "RsBytes.filled")) && (false == inSpec)) {
+      def bargs:[CodeNode] (this.callArgs(n))
+      if ((array_length bargs) == 0) {
+        return ""
+      }
+      def ln:string (this.tr((itemAt bargs ((array_length bargs) - 1))))
+      def nb:string (this.fresh("buf" "(Seq Int)"))
+      if (ln != "") {
+        this.oblige(("(>= " + ln + " 0)") n0 "buffer size >= 0")
+        this.fact(("(= (seq.len " + nb + ") " + ln + ")"))
+      }
+      return nb
+    }
+    if ((op == "itemAt") && (cnt == 3)) {
+      def s:string (this.tr((itemAt n.children 1)))
+      def ix:string (this.tr((itemAt n.children 2)))
+      if ((s == "") || (ix == "")) {
+        return ""
+      }
+      if (false == (this.isSeq((this.sortOfExpr((itemAt n.children 1)))))) {
+        return ""
+      }
+      this.inBounds(s ix n0)
+      def av:string (this.arrayVar((itemAt n.children 1)))
+      if ((av != "") && (false == (has elemKnown av))) {
+        return ""
+      }
+      return ("(seq.nth " + s + " " + ix + ")")
+    }
+    if (op == "[]") {
+      def es:string (this.sortOfExpr(n))
+      if (cnt == 1) {
+        return ("(as seq.empty " + es + ")")
+      }
+      def parts:[string]
+      def k:int 1
+      while (k < cnt) {
+        def e:string (this.tr((itemAt n.children k)))
+        if (e == "") {
+          e = (this.fresh("elem" (this.elemSortOf(es))))
+        }
+        push parts ("(seq.unit " + e + ")")
+        k = k + 1
+      }
+      if ((array_length parts) == 1) {
+        return (itemAt parts 0)
+      }
+      return ("(seq.++ " + (join parts " ") + ")")
+    }
+    if (((op == "forall") || (op == "exists")) && (cnt >= 4)) {
+      return (this.quant(n op))
+    }
+    if (cnt == 3) {
+      def l:string (this.tr((itemAt n.children 1)))
+      ; `a && b`, `a || b`, `a implies b`: b is evaluated only when a lets it
+      def pcSave:string pc
+      if ((l != "") && (((op == "&&") || (op == "implies")))) {
+        pc = ("(and " + pc + " " + l + ")")
+      }
+      if ((l != "") && (op == "||")) {
+        pc = ("(and " + pc + " (not " + l + "))")
+      }
+      def r:string (this.tr((itemAt n.children 2)))
+      pc = pcSave
+      if (op == "&&") {
+        if ((l == "") || (r == "")) {
+          return ""
+        }
+        return ("(and " + l + " " + r + ")")
+      }
+      if (op == "||") {
+        if ((l == "") || (r == "")) {
+          return ""
+        }
+        return ("(or " + l + " " + r + ")")
+      }
+      if (op == "implies") {
+        if ((l == "") || (r == "")) {
+          return ""
+        }
+        return ("(=> " + l + " " + r + ")")
+      }
+      if (this.isCmp(op)) {
+        if ((l == "") || (r == "")) {
+          return ""
+        }
+        if (op == "==") {
+          return ("(= " + l + " " + r + ")")
+        }
+        if (op == "!=") {
+          return ("(not (= " + l + " " + r + "))")
+        }
+        return ("(" + op + " " + l + " " + r + ")")
+      }
+      if (((op == "+") || (op == "-")) || (op == "*")) {
+        if ((l == "") || (r == "")) {
+          return ""
+        }
+        return (this.intRange(("(" + op + " " + l + " " + r + ")") n0))
+      }
+      if ((op == "idiv") || (op == "rs_div") || (op == "rs_rem")) {
+        if ((l == "") || (r == "")) {
+          return ""
+        }
+        if (false == inSpec) {
+          this.oblige(("(not (= " + r + " 0))") n0 "idiv by a non-zero value")
+        }
+        ; Ranger's idiv truncates toward zero; SMT div does not
+        def al:string ("(ite (>= " + l + " 0) " + l + " (- " + l + "))")
+        def ar:string ("(ite (>= " + r + " 0) " + r + " (- " + r + "))")
+        def q:string ("(div " + al + " " + ar + ")")
+        def tq:string ("(ite (= (>= " + l + " 0) (> " + r + " 0)) " + q + " (- " + q + "))")
+        ; Rust's `%`: the remainder of the truncating division
+        if (op == "rs_rem") {
+          return ("(- " + l + " (* " + r + " " + tq + "))")
+        }
+        return tq
+      }
+    }
+    ; a call to a function with a contract, or to a @(spec) function
+    def callee@(optional):VfFn (this.findFn(op))
+    if (!null? callee) {
+      def cf:VfFn callee
+      if cf.isSpecFn {
+        return (this.specCall(cf n))
+      }
+      return (this.call(cf n))
+    }
+    ; anything else: an array local passed to it may have been changed
+    if (false == inSpec) {
+      this.havocArrayArgs(n)
+    }
+    return ""
+  }
+
+  ; `(forall k (lo <= k) (k < n) body)`: bounded quantifiers, the guards
+  ; first, the body last
+  fn quant:string (n:CodeNode op:string) {
+    def cnt:int (array_length n.children)
+    def v:CodeNode (this.unInfix((itemAt n.children 1)))
+    def nm:string v.vref
+    if (v.expression && ((array_length v.children) == 1)) {
+      def v0:CodeNode (itemAt v.children 0)
+      nm = v0.vref
+    }
+    def bound:string ("q_" + (this.clean(nm)) + "_" + counter)
+    counter = counter + 1
+    def saveEnv:[string:string] env
+    def saveTypes:[string:string] types
+    def e2:[string:string] (this.copyMap(env))
+    set e2 nm bound
+    env = e2
+    def t2:[string:string] (this.copyMap(types))
+    set t2 nm "Int"
+    types = t2
+    def guards:[string]
+    def k:int 2
+    def ok:boolean true
+    while (k < (cnt - 1)) {
+      def g:string (this.tr((itemAt n.children k)))
+      if (g == "") {
+        ok = false
+      }
+      push guards g
+      k = k + 1
+    }
+    def body:string (this.tr((itemAt n.children (cnt - 1))))
+    env = saveEnv
+    types = saveTypes
+    if ((false == ok) || (body == "")) {
+      return ""
+    }
+    def g:string (join guards " ")
+    if ((array_length guards) > 1) {
+      g = ("(and " + g + ")")
+    }
+    if (op == "forall") {
+      return ("(forall ((" + bound + " Int)) (=> " + g + " " + body + "))")
+    }
+    return ("(exists ((" + bound + " Int)) (and " + g + " " + body + "))")
+  }
+
+  ; the argument nodes of `F(a b c)`: the second child holds them
+  fn callArgs:[CodeNode] (n:CodeNode) {
+    def out:[CodeNode]
+    if ((array_length n.children) < 2) {
+      return out
+    }
+    def a:CodeNode (itemAt n.children 1)
+    if (a.expression && (false == a.infix_operator)) {
+      for a.children c:CodeNode i {
+        push out c
+      }
+      return out
+    }
+    def i:int 1
+    while (i < (array_length n.children)) {
+      push out (itemAt n.children i)
+      i = i + 1
+    }
+    return out
+  }
+
+  fn havocArrayArgs:void (n:CodeNode) {
+    for n.children c:CodeNode i {
+      def av:string (this.arrayVar(c))
+      if (av != "") {
+        this.havoc(av)
+      }
+      if (c.expression && (av == "")) {
+        def cc:CodeNode (this.unInfix(c))
+        for cc.children c2:CodeNode i2 {
+          def av2:string (this.arrayVar(c2))
+          if (av2 != "") {
+            this.havoc(av2)
+          }
+        }
+      }
+    }
+  }
+
+  fn havoc:void (name:string) {
+    if (has types name) {
+      def s:string (unwrap (get types name))
+      def nv:string (this.fresh(name s))
+      set env name nv
+      ; whatever value it has now, its refinements hold
+      if (has preds name) {
+        def ps:[VfPred] (unwrap (get preds name))
+        for ps p:VfPred pi {
+          def g:string (this.predTerm(p nv))
+          if (g != "") {
+            this.factOnPath(g)
+          }
+        }
+      }
+    }
+  }
+
+  ; a @(spec) function applied to its arguments
+  fn specCall:string (cf:VfFn n:CodeNode) {
+    def args:[CodeNode] (this.callArgs(n))
+    if ((array_length args) != (array_length cf.params)) {
+      return ""
+    }
+    def ts:[string]
+    for args a:CodeNode i {
+      def t:string (this.tr(a))
+      if (t == "") {
+        return ""
+      }
+      push ts t
+    }
+    ; a recursive call while its definition is checked: it must terminate
+    if (!null? cur) {
+      def me:VfFn cur
+      if ((me.name == cf.name) && (me.clsName == cf.clsName)) {
+        this.terminates(cf ts n)
+      }
+    }
+    if ((array_length ts) == 0) {
+      return cf.smtName
+    }
+    return ("(" + cf.smtName + " " + (join ts " ") + ")")
+  }
+
+  fn terminates:void (cf:VfFn ts:[string] n:CodeNode) {
+    if ((array_length cf.decreases) == 0) {
+      this.fail(n ("-verify: the @(spec) function " + cf.name + " calls itself: its spec needs `decreases`"))
+      return
+    }
+    def d:CodeNode (itemAt cf.decreases 0)
+    def before:string (this.specTerm(d))
+    def save:[string:string] env
+    def tmp:[string:string] (this.copyMap(env))
+    def i:int 0
+    while (i < (array_length cf.params)) {
+      set tmp (itemAt cf.params i) (itemAt ts i)
+      i = i + 1
+    }
+    env = tmp
+    def after:string (this.specTerm(d))
+    env = save
+    this.oblige(("(and (>= " + before + " 0) (< " + after + " " + before + "))") n ("decreases of " + cf.name + " at its recursive call"))
+  }
+
+  ; does a function body change its array parameter `name`
+  fn mutates:boolean (n:CodeNode name:string) {
+    def h:string (this.headOf(n))
+    if ((array_length n.children) >= 2) {
+      def t:CodeNode (itemAt n.children 1)
+      if ((this.isMutOp(h)) && (t.vref == name)) {
+        return true
+      }
+      if ((h == "=") && (t.vref == name)) {
+        return true
+      }
+    }
+    ; passed on to another call
+    if ((h != "") && (false == (this.isPureOp(h)))) {
+      for n.children c:CodeNode i {
+        if ((i > 0) && (c.vref == name)) {
+          return true
+        }
+      }
+    }
+    for n.children c2:CodeNode i2 {
+      if c2.expression {
+        if (this.mutates((this.unInfix(c2)) name)) {
+          return true
+        }
+      }
+    }
+    return false
+  }
+
+  fn isMutOp:boolean (h:string) {
+    return (((((h == "push") || (h == "set_at")) || ((h == "set") || (h == "removeLast"))) || (((h == "remove_index") || (h == "clear")) || ((h == "insert") || (h == "remove")))) || ((h == "reverse") || (h == "buffer_set")))
+  }
+
+  fn isPureOp:boolean (h:string) {
+    if ((((h == "itemAt") || (h == "array_length")) || ((h == "def") || (h == "return"))) || (((h == "if") || (h == "while")) || ((h == "for") || (h == "=")))) {
+      return true
+    }
+    if ((((h == "invariant") || (h == "decreases")) || ((h == "assert") || (h == "assume"))) || (this.isCmp(h))) {
+      return true
+    }
+    if (((h == "buffer_get") || (h == "buffer_length")) || ((h == "rs_bytes_push") || (h == "buffer_alloc"))) {
+      return true
+    }
+    if ((((h == "+") || (h == "-")) || ((h == "*") || (h == "idiv"))) || (((h == "&&") || (h == "||")) || ((h == "!") || (h == "?")))) {
+      return true
+    }
+    return false
+  }
+
+  fn call:string (cf:VfFn n:CodeNode) {
+    def args:[CodeNode] (this.callArgs(n))
+    if ((array_length args) != (array_length cf.params)) {
+      return ""
+    }
+    def sEnv:[string:string]
+    def sEnv0:[string:string]
+    def sTypes:[string:string]
+    def argTerms:[string]
+    def i:int 0
+    while (i < (array_length args)) {
+      def pn:string (itemAt cf.params i)
+      def ps:string (itemAt cf.psorts i)
+      def at:string ""
+      if (ps != "") {
+        at = (this.tr((itemAt args i)))
+        if (at == "") {
+          at = (this.fresh(pn ps))
+        }
+        set sEnv pn at
+        set sEnv0 pn at
+        set sTypes pn ps
+      }
+      push argTerms at
+      i = i + 1
+    }
+    def rs:string cf.retSort
+    def r:string ""
+    if (rs != "") {
+      r = (this.fresh((cf.name + "_ret") rs))
+    }
+    ; an array argument the callee changes: the caller's array is a new value
+    def j:int 0
+    while (j < (array_length args)) {
+      def ps2:string (itemAt cf.psorts j)
+      if (this.isSeq(ps2)) {
+        def pn2:string (itemAt cf.params j)
+        if (!null? cf.body) {
+          def cb:CodeNode cf.body
+          if (this.mutates(cb pn2)) {
+            def nv:string (this.fresh(pn2 ps2))
+            set sEnv pn2 nv
+            def av:string (this.arrayVar((itemAt args j)))
+            if ((av != "") && (has types av)) {
+              set env av nv
+            }
+          }
+        }
+      }
+      j = j + 1
+    }
+    ; evaluate the callee's contract over the arguments
+    def saveEnv:[string:string] env
+    def saveTypes:[string:string] types
+    def saveEnv0:[string:string] env0
+    def saveElem:[string:boolean] elemKnown
+    def saveRes:string resultTerm
+    def saveSpec:boolean inSpec
+    def saveCur@(optional):VfFn cur
+    def calleeElem:[string:boolean]
+    def m:int 0
+    while (m < (array_length cf.params)) {
+      if (itemAt cf.pelems m) {
+        set calleeElem (itemAt cf.params m) true
+      }
+      m = m + 1
+    }
+    def pres:[string]
+    env = sEnv0
+    types = sTypes
+    env0 = sEnv0
+    elemKnown = calleeElem
+    resultTerm = r
+    inSpec = true
+    cur = cf
+    for cf.requires q:CodeNode qi {
+      push pres (this.tr(q))
+    }
+    def ppres:[string]
+    def pi:int 0
+    while (pi < (array_length cf.ppreds)) {
+      def pp:VfPred (itemAt cf.ppreds pi)
+      def pidx:int (itemAt cf.ppredOf pi)
+      push ppres (this.predTerm(pp (itemAt argTerms pidx)))
+      pi = pi + 1
+    }
+    env = sEnv
+    def posts:[string]
+    for cf.ensures e:CodeNode ei {
+      push posts (this.tr(e))
+    }
+    env = saveEnv
+    types = saveTypes
+    env0 = saveEnv0
+    elemKnown = saveElem
+    resultTerm = saveRes
+    inSpec = saveSpec
+    cur = saveCur
+    for pres p:string pj {
+      if (p == "") {
+        this.fail(n ("-verify: a requires of " + cf.name + " is not in the checked subset"))
+      } {
+        this.oblige(p n ("precondition of " + cf.name))
+      }
+    }
+    for ppres p2:string pj2 {
+      if (p2 == "") {
+        this.fail(n ("-verify: a refinement of a parameter of " + cf.name + " is not in the checked subset"))
+      } {
+        this.oblige(p2 n ("refinement of a parameter of " + cf.name))
+      }
+    }
+    for posts p3:string pj3 {
+      if (p3 != "") {
+        this.factOnPath(p3)
+      }
+    }
+    return r
+  }
+
+  ; ---------------------------------------------------------------------
+  ; statements
+  ; ---------------------------------------------------------------------
+
+  fn headOf:string (st:CodeNode) {
+    if ((array_length st.children) == 0) {
+      return ""
+    }
+    def f:CodeNode (itemAt st.children 0)
+    if f.expression {
+      return ""
+    }
+    return f.vref
+  }
+
+  fn copyMap:[string:string] (m:[string:string]) {
+    def out:[string:string]
+    for (keys m) k:string i {
+      set out k (unwrap (get m k))
+    }
+    return out
+  }
+
+  ; the local names a statement list may assign or change
+  fn assigned:void (n:CodeNode out:[string]) {
+    def h:string (this.headOf(n))
+    if ((array_length n.children) >= 2) {
+      if ((h == "=") || (this.isMutOp(h))) {
+        def t:CodeNode (itemAt n.children 1)
+        if ((indexOf out t.vref) < 0) {
+          push out t.vref
+        }
+      }
+      ; an array handed to a call may come back changed
+      if ((h != "") && (false == (this.isPureOp(h)))) {
+        for n.children c:CodeNode i {
+          if (i > 0) {
+            def av:string (this.arrayVar(c))
+            if ((av != "") && ((indexOf out av) < 0)) {
+              push out av
+            }
+          }
+        }
+      }
+    }
+    for n.children c2:CodeNode i2 {
+      if c2.expression {
+        this.assigned((this.unInfix(c2)) out)
+      }
+    }
+  }
+
+  fn assignVar:void (name:string term:string node:CodeNode) {
+    def s:string (unwrap (get types name))
+    def nv:string (this.fresh(name s))
+    if (term != "") {
+      this.fact(("(= " + nv + " " + term + ")"))
+    }
+    set env name nv
+    ; the refinements of the name hold for every value it is given
+    if (has preds name) {
+      def ps:[VfPred] (unwrap (get preds name))
+      for ps p:VfPred pi {
+        def g:string (this.predTerm(p nv))
+        if (g == "") {
+          this.fail(node ("-verify: a refinement of " + name + " is not in the checked subset"))
+        } {
+          this.oblige(g node ("refinement of " + name))
+        }
+      }
+    }
+  }
+
+  fn execBlock:void (b:CodeNode) {
+    for b.children st:CodeNode i {
+      this.exec(st)
+    }
+  }
+
+  ; the spec statements at the top of a loop body
+  fn loopSpecs:void (body:CodeNode lp:VfLoop) {
+    for body.children st:CodeNode i {
+      def h:string (this.headOf(st))
+      if (h == "invariant") {
+        def k:int 1
+        while (k < (array_length st.children)) {
+          push lp.inv (itemAt st.children k)
+          k = k + 1
+        }
+      }
+      if ((h == "decreases") && ((array_length st.children) >= 2)) {
+        lp.decNode = (itemAt st.children 1)
+      }
+    }
+  }
+
+  fn specTerm:string (e:CodeNode) {
+    def save:boolean inSpec
+    inSpec = true
+    def t:string (this.tr(e))
+    inSpec = save
+    return t
+  }
+
+  ; an array local given the value of another array variable would alias it
+  fn noAlias:boolean (rhs:CodeNode node:CodeNode) {
+    def av:string (this.arrayVar(rhs))
+    ; a temporary of the Rust lowering (`rs__…`) is read once, right here
+    if ((av != "") && (false == (startsWith av "rs__"))) {
+      this.fail(node "-verify: an array assigned from another array variable would alias it; that is not supported in a function with a spec")
+      return false
+    }
+    return true
+  }
+
+  ; the checks at the end of a turn (and at `continue`)
+  fn endOfTurn:void (lp:VfLoop) {
+    if probing {
+      def pe:VfSnap (new VfSnap ())
+      pe.pc = pc
+      pe.env = (this.copyMap(env))
+      push lp.probeEnds pe
+      return
+    }
+    def saveEnv:[string:string] env
+    if (lp.idxName != "") {
+      def e2:[string:string] (this.copyMap(env))
+      set e2 lp.idxName ("(+ " + lp.idxTerm + " 1)")
+      env = e2
+    }
+    for lp.inv i2:CodeNode ii {
+      def g:string (this.specTerm(i2))
+      if (g != "") {
+        this.oblige(g i2 "loop invariant after a turn")
+      }
+    }
+    if ((lp.decTerm != "") && (!null? lp.decNode)) {
+      def dn:CodeNode lp.decNode
+      def after:string (this.specTerm(dn))
+      this.oblige(("(< " + after + " " + lp.decTerm + ")") dn "decreases goes down every turn")
+    }
+    env = saveEnv
+  }
+
+  ; after a loop: the normal exit merged with every `break`
+  fn mergeBreaks:void (lp:VfLoop exitPc:string) {
+    if ((array_length lp.breaks) == 0) {
+      pc = exitPc
+      return
+    }
+    def merged:[string:string]
+    for (keys env) k:string ki {
+      def t0:string (unwrap (get env k))
+      def t:string t0
+      def bi:int ((array_length lp.breaks) - 1)
+      while (bi >= 0) {
+        def b:VfSnap (itemAt lp.breaks bi)
+        def bt:string (?? (get b.env k) t0)
+        if (bt != t0) {
+          t = ("(ite " + b.pc + " " + bt + " " + t + ")")
+        }
+        bi = bi - 1
+      }
+      if (t != t0) {
+        def s:string (unwrap (get types k))
+        def nv:string (this.fresh(k s))
+        this.fact(("(= " + nv + " " + t + ")"))
+        set merged k nv
+      } {
+        set merged k t
+      }
+    }
+    def pcs:[string]
+    push pcs exitPc
+    for lp.breaks b2:VfSnap bi2 {
+      push pcs b2.pc
+    }
+    env = merged
+    pc = ("(or " + (join pcs " ") + ")")
+  }
+
+  ; any turn: the changed locals hold any values the invariant allows
+  fn loopHead:void (body:CodeNode) {
+    def mod:[string]
+    this.assigned(body mod)
+    for mod m:string mi {
+      this.havoc(m)
+    }
+  }
+
+  fn exec:void (st:CodeNode) {
+    if (pc == "false") {
+      return
+    }
+    def h:string (this.headOf(st))
+    def cnt:int (array_length st.children)
+    if (h == "def") {
+      if (cnt < 2) {
+        return
+      }
+      def v:CodeNode (itemAt st.children 1)
+      def s:string (this.sortOfDecl(v))
+      def init:string ""
+      if (cnt >= 3) {
+        def rhs:CodeNode (itemAt st.children 2)
+        if (s == "") {
+          ; an untyped def takes the sort of its value
+          s = (this.sortOfExpr(rhs))
+        }
+        if (this.isSeq(s)) {
+          if (false == (this.noAlias(rhs st))) {
+            return
+          }
+        }
+        init = (this.tr(rhs))
+      } {
+        if (s == "Int") {
+          init = "0"
+        }
+        if (s == "Bool") {
+          init = "false"
+        }
+        if (this.isSeq(s)) {
+          init = ("(as seq.empty " + s + ")")
+        }
+      }
+      if (s != "") {
+        set types v.vref s
+        if ((this.isSeq(s)) && ((this.elemOfDecl(v)) || (cnt >= 3))) {
+          set elemKnown v.vref true
+        }
+        def ps:[VfPred] (this.predsOfDecl(v))
+        if ((array_length ps) > 0) {
+          set preds v.vref ps
+        }
+        this.assignVar(v.vref init st)
+      }
+      return
+    }
+    if (h == "=") {
+      if (cnt < 3) {
+        return
+      }
+      def t:CodeNode (itemAt st.children 1)
+      if (has types t.vref) {
+        def rhs2:CodeNode (itemAt st.children 2)
+        if (this.isSeq((this.varSort(t.vref)))) {
+          if (false == (this.noAlias(rhs2 st))) {
+            return
+          }
+        }
+        this.assignVar(t.vref (this.tr(rhs2)) st)
+      } {
+        ; a field or an unmodelled local: still check what the value computes
+        this.tr((itemAt st.children 2))
+      }
+      return
+    }
+    if (this.isMutOp(h)) {
+      this.execMut(st h)
+      return
+    }
+    if (h == "return") {
+      def rt:string ""
+      if (cnt >= 2) {
+        rt = (this.tr((itemAt st.children 1)))
+      }
+      this.checkEnsures(rt st ("at the return on line " + ((st.getLine()) + 1)))
+      pc = "false"
+      return
+    }
+    if (h == "if") {
+      if (cnt < 3) {
+        return
+      }
+      def c:string (this.tr((itemAt st.children 1)))
+      if (c == "") {
+        c = (this.fresh("cond" "Bool"))
+      }
+      def pc0:string pc
+      def envBefore:[string:string] (this.copyMap(env))
+      pc = ("(and " + pc0 + " " + c + ")")
+      this.execBlock((itemAt st.children 2))
+      def pcThen:string pc
+      def envThen:[string:string] env
+      env = (this.copyMap(envBefore))
+      pc = ("(and " + pc0 + " (not " + c + "))")
+      if (cnt >= 4) {
+        this.execBlock((itemAt st.children 3))
+      }
+      def pcElse:string pc
+      def envElse:[string:string] env
+      def merged:[string:string]
+      for (keys envBefore) k:string ki {
+        def a:string (?? (get envThen k) "")
+        def b:string (?? (get envElse k) "")
+        if (a == b) {
+          set merged k a
+        } {
+          def s:string (unwrap (get types k))
+          def nv:string (this.fresh(k s))
+          this.fact(("(= " + nv + " (ite " + c + " " + a + " " + b + "))"))
+          set merged k nv
+        }
+      }
+      env = merged
+      if ((pcThen == "false") && (pcElse == "false")) {
+        pc = "false"
+      } {
+        pc = ("(or " + pcThen + " " + pcElse + ")")
+      }
+      return
+    }
+    if (h == "while") {
+      if (cnt < 3) {
+        return
+      }
+      this.execWhile(st)
+      return
+    }
+    if (h == "for") {
+      this.execFor(st)
+      return
+    }
+    if (h == "break") {
+      if ((array_length loops) == 0) {
+        return
+      }
+      def lp:VfLoop (itemAt loops ((array_length loops) - 1))
+      def sn:VfSnap (new VfSnap ())
+      sn.pc = pc
+      sn.env = (this.copyMap(env))
+      push lp.breaks sn
+      pc = "false"
+      return
+    }
+    if (h == "continue") {
+      if ((array_length loops) == 0) {
+        return
+      }
+      def lp2:VfLoop (itemAt loops ((array_length loops) - 1))
+      this.endOfTurn(lp2)
+      pc = "false"
+      return
+    }
+    if (h == "assert") {
+      def k:int 1
+      while (k < cnt) {
+        def a:CodeNode (itemAt st.children k)
+        def g:string (this.specTerm(a))
+        if (g == "") {
+          this.fail(a "-verify: this assert is not in the checked subset")
+        } {
+          this.oblige(g a "assert")
+          this.factOnPath(g)
+        }
+        k = k + 1
+      }
+      return
+    }
+    if (h == "assume") {
+      def k:int 1
+      while (k < cnt) {
+        def g:string (this.specTerm((itemAt st.children k)))
+        if (g != "") {
+          this.factOnPath(g)
+        }
+        k = k + 1
+      }
+      return
+    }
+    if ((h == "invariant") || (h == "decreases")) {
+      return
+    }
+    if (h == "switch") {
+      this.fail(st "-verify: `switch` is not supported yet in a function with a spec")
+      return
+    }
+    ; any other statement: a call, a print … check what it computes
+    if st.expression {
+      this.tr(st)
+    }
+  }
+
+  fn checkEnsures:void (rt:string st:CodeNode where:string) {
+    if (null? cur) {
+      return
+    }
+    def f:VfFn cur
+    def saveRes:string resultTerm
+    resultTerm = rt
+    if ((rt == "") && (f.retSort != "")) {
+      resultTerm = (this.fresh("result" f.retSort))
+    }
+    for f.ensures e:CodeNode ei {
+      def g:string (this.specTerm(e))
+      if (g == "") {
+        this.fail(e ("-verify: this ensures of " + f.name + " is not in the checked subset"))
+      } {
+        this.oblige(g e ("postcondition of " + f.name + " " + where))
+      }
+    }
+    resultTerm = saveRes
+  }
+
+  ; push, set_at, removeLast, remove_index, clear on an array local
+  fn execMut:void (st:CodeNode h:string) {
+    def cnt:int (array_length st.children)
+    if (cnt < 2) {
+      return
+    }
+    def av:string (this.arrayVar((itemAt st.children 1)))
+    if (av == "") {
+      ; not a modelled array (a field, a map …): check the values only
+      def k:int 2
+      while (k < cnt) {
+        this.tr((itemAt st.children k))
+        k = k + 1
+      }
+      return
+    }
+    def s:string (unwrap (get types av))
+    def cur0:string (unwrap (get env av))
+    def es:string (this.elemSortOf(s))
+    if ((h == "push") && (cnt >= 3)) {
+      def v:string (this.tr((itemAt st.children 2)))
+      if (v == "") {
+        v = (this.fresh("elem" es))
+      }
+      this.assignVar(av ("(seq.++ " + cur0 + " (seq.unit " + v + "))") st)
+      return
+    }
+    if ((((h == "set_at") || (h == "set")) || (h == "buffer_set")) && (cnt >= 4)) {
+      def ix:string (this.tr((itemAt st.children 2)))
+      def v2:string (this.tr((itemAt st.children 3)))
+      if (ix == "") {
+        this.havoc(av)
+        return
+      }
+      this.inBounds(cur0 ix st)
+      if (v2 == "") {
+        v2 = (this.fresh("elem" es))
+      }
+      this.assignVar(av ("(seq.++ (seq.extract " + cur0 + " 0 " + ix + ") (seq.unit " + v2 + ") (seq.extract " + cur0 + " (+ " + ix + " 1) (- (seq.len " + cur0 + ") (+ " + ix + " 1))))") st)
+      return
+    }
+    if (h == "removeLast") {
+      this.oblige(("(> (seq.len " + cur0 + ") 0)") st "removeLast of a non-empty array")
+      this.assignVar(av ("(seq.extract " + cur0 + " 0 (- (seq.len " + cur0 + ") 1))") st)
+      return
+    }
+    if ((h == "remove_index") && (cnt >= 3)) {
+      def ix2:string (this.tr((itemAt st.children 2)))
+      if (ix2 == "") {
+        this.havoc(av)
+        return
+      }
+      this.inBounds(cur0 ix2 st)
+      this.assignVar(av ("(seq.++ (seq.extract " + cur0 + " 0 " + ix2 + ") (seq.extract " + cur0 + " (+ " + ix2 + " 1) (- (seq.len " + cur0 + ") (+ " + ix2 + " 1))))") st)
+      return
+    }
+    if (h == "clear") {
+      this.assignVar(av ("(as seq.empty " + s + ")") st)
+      return
+    }
+    this.havoc(av)
+  }
+
+
+  ; ------------------------------------------------ inferred invariants
+
+  ; The value of a candidate in the current state, or "".
+  fn candTerm:string (c:VfCand) {
+    if (false == (has env c.v)) {
+      return ""
+    }
+    def vt:string (unwrap (get env c.v))
+    if (c.kind == "ge0") {
+      return ("(<= 0 " + vt + ")")
+    }
+    if (c.kind == "geEntry") {
+      return ("(>= " + vt + " " + c.entry + ")")
+    }
+    if (c.kind == "leEntry") {
+      return ("(<= " + vt + " " + c.entry + ")")
+    }
+    if (c.kind == "leLen") {
+      if (false == (has env c.a)) {
+        return ""
+      }
+      return ("(<= " + vt + " (seq.len " + (unwrap (get env c.a)) + "))")
+    }
+    if (c.kind == "lenGeEntry") {
+      return ("(>= (seq.len " + vt + ") " + c.entry + ")")
+    }
+    return ""
+  }
+
+  fn mentions:void (n:CodeNode out:[string]) {
+    if ((false == n.expression) && (n.vref != "")) {
+      if ((indexOf out n.vref) < 0) {
+        push out n.vref
+      }
+    }
+    for n.children c:CodeNode i {
+      this.mentions(c out)
+    }
+  }
+
+  fn mkCand:VfCand (kind:string v:string a:string entry:string) {
+    def c:VfCand (new VfCand ())
+    c.kind = kind
+    c.v = v
+    c.a = a
+    c.entry = entry
+    return c
+  }
+
+  ; One z3 run: does each goal follow from the facts of this function?
+  fn checkGoals:[boolean] (goals:[string]) {
+    def ok:[boolean]
+    if ((array_length goals) == 0) {
+      return ok
+    }
+    def lines:[string]
+    for defs d0:string d0i {
+      push lines d0
+    }
+    for decls d:string di {
+      push lines d
+    }
+    def k:int fnFactStart
+    while (k < (array_length facts)) {
+      push lines (itemAt facts k)
+      k = k + 1
+    }
+    for goals g:string gi {
+      push lines "(push)"
+      push lines ("(assert (not " + g + "))")
+      push lines "(check-sat)"
+      push lines "(pop)"
+    }
+    ; a guess that z3 cannot settle quickly is dropped, not waited for
+    def res:[string] (this.runZ3t((join lines "\n") z3Dir "verify-infer.smt2" "-t:1500"))
+    def answers:[string]
+    for (strsplit (itemAt res 1) "\n") ln:string li {
+      def t:string (trim ln)
+      if (((t == "sat") || (t == "unsat")) || (t == "unknown")) {
+        push answers t
+      }
+    }
+    def i:int 0
+    while (i < (array_length goals)) {
+      def yes:boolean false
+      if (i < (array_length answers)) {
+        yes = ((itemAt answers i) == "unsat")
+      }
+      push ok yes
+      i = i + 1
+    }
+    return ok
+  }
+
+  ; Simple invariants a `while` needs for its bounds and int range checks,
+  ; found without annotations (Houdini): candidates that hold on entry are
+  ; assumed at the head, the body is run once, and a candidate that does not
+  ; hold at the end of every turn is dropped, until none drops. What is left
+  ; is inductive, so it holds at every loop head.
+  fn inferInvariants:[VfCand] (st:CodeNode lp:VfLoop) {
+    def none:[VfCand]
+    if inSpec {
+      return none
+    }
+    def body:CodeNode (itemAt st.children 2)
+    def mod:[string]
+    this.assigned(body mod)
+    def seqs:[string]
+    ; the arrays the loop reads or measures
+    def named:[string]
+    this.mentions(st named)
+    for named tn:string ti {
+      if ((has types tn) && (has env tn)) {
+        if (this.isSeq((unwrap (get types tn)))) {
+          push seqs tn
+        }
+      }
+    }
+    def cands:[VfCand]
+    for mod m:string mi {
+      if (false == (has types m)) {
+        continue
+      }
+      if (false == (has env m)) {
+        continue
+      }
+      def ms:string (unwrap (get types m))
+      def e0:string (unwrap (get env m))
+      if (ms == "Int") {
+        push cands (this.mkCand("ge0" m "" ""))
+        push cands (this.mkCand("geEntry" m "" e0))
+        push cands (this.mkCand("leEntry" m "" e0))
+        for seqs a:string ai {
+          push cands (this.mkCand("leLen" m a ""))
+        }
+      }
+      if (this.isSeq(ms)) {
+        push cands (this.mkCand("lenGeEntry" m "" ("(seq.len " + e0 + ")")))
+      }
+    }
+    if ((array_length cands) == 0) {
+      return none
+    }
+    ; on entry
+    def g0:[string]
+    def c0:[VfCand]
+    for cands cd:VfCand ci {
+      def t:string (this.candTerm(cd))
+      if (t != "") {
+        push g0 ("(=> " + pc + " " + t + ")")
+        push c0 cd
+      }
+    }
+    def ok0:[boolean] (this.checkGoals(g0))
+    def live:[VfCand]
+    def i:int 0
+    while (i < (array_length c0)) {
+      if (itemAt ok0 i) {
+        push live (itemAt c0 i)
+      }
+      i = i + 1
+    }
+    def round:int 0
+    while ((round < 8) && ((array_length live) > 0)) {
+      round = round + 1
+      ; the state to come back to
+      def env1:[string:string] (this.copyMap(env))
+      def pc1:string pc
+      def nFacts:int (array_length facts)
+      def nObl:int (array_length obligations)
+      def nErr:int (array_length errors)
+      def saveProbing:boolean probing
+      this.loopHead(body)
+      for lp.inv iv:CodeNode ivi {
+        def gi:string (this.specTerm(iv))
+        if (gi != "") {
+          this.factOnPath(gi)
+        }
+      }
+      for live lc:VfCand lci {
+        def lt:string (this.candTerm(lc))
+        if (lt != "") {
+          this.factOnPath(lt)
+        }
+      }
+      def cond:string (this.tr((itemAt st.children 1)))
+      if (cond == "") {
+        cond = (this.fresh("cond" "Bool"))
+      }
+      pc = ("(and " + pc + " " + cond + ")")
+      def plp:VfLoop (new VfLoop ())
+      push loops plp
+      probing = true
+      this.execBlock(body)
+      if (pc != "false") {
+        this.endOfTurn(plp)
+      }
+      probing = saveProbing
+      removeLast loops
+      ; every candidate at every end of a turn
+      def goals:[string]
+      def owner:[int]
+      def j:int 0
+      while (j < (array_length live)) {
+        def lc2:VfCand (itemAt live j)
+        for plp.probeEnds pe:VfSnap pei {
+          env = pe.env
+          def t2:string (this.candTerm(lc2))
+          if (t2 == "") {
+            t2 = "false"
+          }
+          push goals ("(=> " + pe.pc + " " + t2 + ")")
+          push owner j
+        }
+        j = j + 1
+      }
+      def okR:[boolean] (this.checkGoals(goals))
+      ; take back what the probe added
+      env = env1
+      pc = pc1
+      def f2:[string]
+      def fk:int 0
+      while (fk < nFacts) {
+        push f2 (itemAt facts fk)
+        fk = fk + 1
+      }
+      facts = f2
+      def o2:[VfObligation]
+      def ok2:int 0
+      while (ok2 < nObl) {
+        push o2 (itemAt obligations ok2)
+        ok2 = ok2 + 1
+      }
+      obligations = o2
+      def e2:[string]
+      def n2:[CodeNode]
+      def ek:int 0
+      while (ek < nErr) {
+        push e2 (itemAt errors ek)
+        push n2 (itemAt errorNodes ek)
+        ek = ek + 1
+      }
+      errors = e2
+      errorNodes = n2
+      def keep:[boolean]
+      for live lc3:VfCand l3 {
+        push keep true
+      }
+      def gk:int 0
+      while (gk < (array_length goals)) {
+        if (false == (itemAt okR gk)) {
+          set keep (itemAt owner gk) false
+        }
+        gk = gk + 1
+      }
+      def next:[VfCand]
+      def nk:int 0
+      while (nk < (array_length live)) {
+        if (itemAt keep nk) {
+          push next (itemAt live nk)
+        }
+        nk = nk + 1
+      }
+      if ((array_length next) == (array_length live)) {
+        return live
+      }
+      live = next
+    }
+    return live
+  }
+
+  fn execWhile:void (st:CodeNode) {
+    def body:CodeNode (itemAt st.children 2)
+    def lp:VfLoop (new VfLoop ())
+    this.loopSpecs(body lp)
+    ; on entry
+    for lp.inv i0:CodeNode ii {
+      def g:string (this.specTerm(i0))
+      if (g == "") {
+        this.fail(i0 "-verify: this invariant is not in the checked subset")
+      } {
+        this.oblige(g i0 "loop invariant on entry")
+      }
+    }
+    def found:[VfCand] (this.inferInvariants(st lp))
+    this.loopHead(body)
+    for lp.inv i1:CodeNode ii {
+      def g:string (this.specTerm(i1))
+      if (g != "") {
+        this.factOnPath(g)
+      }
+    }
+    ; proved inductive below: true at every loop head
+    for found fc:VfCand fi {
+      def ft:string (this.candTerm(fc))
+      if (ft != "") {
+        this.factOnPath(ft)
+      }
+    }
+    def c:string (this.tr((itemAt st.children 1)))
+    if (c == "") {
+      c = (this.fresh("cond" "Bool"))
+    }
+    def pcLoop:string pc
+    def envHead:[string:string] (this.copyMap(env))
+    if (!null? lp.decNode) {
+      def dn:CodeNode lp.decNode
+      lp.decTerm = (this.specTerm(dn))
+    }
+    pc = ("(and " + pcLoop + " " + c + ")")
+    if ((lp.decTerm != "") && (!null? lp.decNode)) {
+      def dn2:CodeNode lp.decNode
+      this.oblige(("(>= " + lp.decTerm + " 0)") dn2 "decreases stays >= 0")
+    }
+    push loops lp
+    this.execBlock(body)
+    if (pc != "false") {
+      this.endOfTurn(lp)
+    }
+    removeLast loops
+    ; after the loop: the head state with the condition false, or a break
+    env = envHead
+    this.mergeBreaks(lp ("(and " + pcLoop + " (not " + c + "))"))
+  }
+
+  ; `for xs x:T i { … }`: i runs 0 … len-1, x is (itemAt xs i). An
+  ; `invariant` here holds before each element with `i` elements done, and
+  ; after the loop with i = len.
+  fn execFor:void (st:CodeNode) {
+    def cnt:int (array_length st.children)
+    if (cnt < 4) {
+      return
+    }
+    def body:CodeNode (itemAt st.children (cnt - 1))
+    def xs:string (this.arrayVar((itemAt st.children 1)))
+    def xv:CodeNode (itemAt st.children 2)
+    def idx:string "__for_i"
+    if (cnt >= 5) {
+      def iv:CodeNode (itemAt st.children 3)
+      idx = iv.vref
+    }
+    def lp:VfLoop (new VfLoop ())
+    this.loopSpecs(body lp)
+    lp.idxName = idx
+    if (xs == "") {
+      ; not a modelled array: the body runs any number of times
+      this.loopHead(body)
+      def pcOut:string pc
+      def envOut:[string:string] (this.copyMap(env))
+      set types idx "Int"
+      set env idx (this.fresh(idx "Int"))
+      def xsort:string (this.sortOfDecl(xv))
+      if (xsort != "") {
+        set types xv.vref xsort
+        set env xv.vref (this.fresh(xv.vref xsort))
+      }
+      push loops lp
+      this.execBlock(body)
+      removeLast loops
+      for lp.inv bad:CodeNode bi {
+        this.fail(bad "-verify: an invariant needs the array of the `for` to be a local or a parameter")
+      }
+      env = envOut
+      pc = pcOut
+      return
+    }
+    def mod2:[string]
+    this.assigned(body mod2)
+    if ((indexOf mod2 xs) >= 0) {
+      this.fail(st "-verify: the array a `for` walks must not change inside the loop")
+      return
+    }
+    def seqT:string (unwrap (get env xs))
+    ; on entry, with i = 0
+    set types idx "Int"
+    set env idx "0"
+    for lp.inv i0:CodeNode ii {
+      def g:string (this.specTerm(i0))
+      if (g == "") {
+        this.fail(i0 "-verify: this invariant is not in the checked subset")
+      } {
+        this.oblige(g i0 "loop invariant on entry")
+      }
+    }
+    this.loopHead(body)
+    def ih:string (this.fresh(idx "Int"))
+    set env idx ih
+    lp.idxTerm = ih
+    this.factOnPath(("(and (<= 0 " + ih + ") (<= " + ih + " (seq.len " + seqT + ")))"))
+    for lp.inv i1:CodeNode ii {
+      def g:string (this.specTerm(i1))
+      if (g != "") {
+        this.factOnPath(g)
+      }
+    }
+    def pcLoop:string pc
+    def envHead:[string:string] (this.copyMap(env))
+    pc = ("(and " + pcLoop + " (< " + ih + " (seq.len " + seqT + ")))")
+    def xsort2:string (this.sortOfDecl(xv))
+    if (xsort2 == "") {
+      xsort2 = (this.elemSortOf((unwrap (get types xs))))
+    }
+    set types xv.vref xsort2
+    if (has elemKnown xs) {
+      def xt:string (this.fresh(xv.vref xsort2))
+      this.fact(("(= " + xt + " (seq.nth " + seqT + " " + ih + "))"))
+      set env xv.vref xt
+    } {
+      set env xv.vref (this.fresh(xv.vref xsort2))
+    }
+    push loops lp
+    this.execBlock(body)
+    if (pc != "false") {
+      this.endOfTurn(lp)
+    }
+    removeLast loops
+    env = envHead
+    this.mergeBreaks(lp ("(and " + pcLoop + " (= " + ih + " (seq.len " + seqT + ")))"))
+  }
+
+  ; ---------------------------------------------------------------------
+  ; one function
+  ; ---------------------------------------------------------------------
+
+  fn startFn:void (f:VfFn) {
+    cur = f
+    fnFactStart = (array_length facts)
+    pc = "true"
+    inSpec = false
+    def e1:[string:string]
+    def t1:[string:string]
+    def k1:[string:boolean]
+    def p1:[string:[VfPred]]
+    def l1:[VfLoop]
+    env = e1
+    types = t1
+    elemKnown = k1
+    preds = p1
+    loops = l1
+    def i:int 0
+    while (i < (array_length f.params)) {
+      def pn:string (itemAt f.params i)
+      def s:string (itemAt f.psorts i)
+      if (s != "") {
+        set types pn s
+        set env pn (this.fresh(pn s))
+        if (itemAt f.pelems i) {
+          set elemKnown pn true
+        }
+      }
+      i = i + 1
+    }
+    env0 = (this.copyMap(env))
+    def w:[string]
+    for (keys env) k:string ki {
+      def s2:string (unwrap (get types k))
+      if (false == (this.isSeq(s2))) {
+        push w (k + "=" + (unwrap (get env k)))
+      }
+    }
+    watch = w
+    for f.requires q:CodeNode qi {
+      def t:string (this.specTerm(q))
+      if (t == "") {
+        this.fail(q ("-verify: this requires of " + f.name + " is not in the checked subset"))
+      } {
+        this.fact(t)
+      }
+    }
+    ; refinements of the parameters hold on entry
+    def pi:int 0
+    while (pi < (array_length f.ppreds)) {
+      def pp:VfPred (itemAt f.ppreds pi)
+      def pname:string (itemAt f.params (itemAt f.ppredOf pi))
+      def g:string (this.predTerm(pp (this.varTerm(pname))))
+      if (g == "") {
+        this.fail((unwrap pp.node) ("-verify: a refinement of " + pname + " is not in the checked subset"))
+      } {
+        this.fact(g)
+      }
+      pi = pi + 1
+    }
+  }
+
+  fn checkFn:void (f:VfFn) {
+    failAuto = f.auto
+    this.startFn(f)
+    if (!null? f.body) {
+      def b:CodeNode f.body
+      this.execBlock(b)
+    }
+    ; falling off the end of a function that returns nothing
+    if ((f.retSort == "") && (pc != "false")) {
+      this.checkEnsures("" (unwrap f.node) "at its end")
+    }
+    failAuto = false
+  }
+
+  ; A @(spec) function as one SMT term: `def`s are bound, `if` with a
+  ; `return` in its then block becomes an `ite`, the last `return` the value.
+  fn bodyTerm:string (stmts:[CodeNode] from:int f:VfFn) {
+    def i:int from
+    while (i < (array_length stmts)) {
+      def st:CodeNode (itemAt stmts i)
+      def h:string (this.headOf(st))
+      def cnt:int (array_length st.children)
+      if (h == "return") {
+        if (cnt < 2) {
+          return ""
+        }
+        return (this.tr((itemAt st.children 1)))
+      }
+      if ((h == "def") && (cnt >= 3)) {
+        def v:CodeNode (itemAt st.children 1)
+        def t:string (this.tr((itemAt st.children 2)))
+        if (t == "") {
+          return ""
+        }
+        def s:string (this.sortOfDecl(v))
+        if (s == "") {
+          s = (this.sortOfExpr((itemAt st.children 2)))
+        }
+        set types v.vref s
+        set env v.vref t
+        i = i + 1
+        continue
+      }
+      if ((h == "if") && (cnt >= 3)) {
+        def c:string (this.tr((itemAt st.children 1)))
+        if (c == "") {
+          return ""
+        }
+        def thenB:CodeNode (itemAt st.children 2)
+        def pc0:string pc
+        pc = ("(and " + pc0 + " " + c + ")")
+        def saveEnv:[string:string] (this.copyMap(env))
+        def a:string (this.bodyTerm(thenB.children 0 f))
+        env = saveEnv
+        pc = ("(and " + pc0 + " (not " + c + "))")
+        def b:string ""
+        if (cnt >= 4) {
+          def elseB:CodeNode (itemAt st.children 3)
+          b = (this.bodyTerm(elseB.children 0 f))
+        } {
+          b = (this.bodyTerm(stmts (i + 1) f))
+        }
+        pc = pc0
+        if ((a == "") || (b == "")) {
+          return ""
+        }
+        return ("(ite " + c + " " + a + " " + b + ")")
+      }
+      if ((h == "assert") || (h == "assume")) {
+        i = i + 1
+        continue
+      }
+      return ""
+    }
+    return ""
+  }
+
+  ; the definitions of all @(spec) functions, and their termination
+  fn defineSpecFns:void () {
+    def heads:[string]
+    def bodies:[string]
+    for fns f:VfFn fi {
+      if (false == f.isSpecFn) {
+        continue
+      }
+      ; the definition over bound names
+      cur = f
+      inSpec = true
+      pc = "true"
+      def e1:[string:string]
+      def t1:[string:string]
+      def k1:[string:boolean]
+      env = e1
+      types = t1
+      elemKnown = k1
+      def sig:[string]
+      def i:int 0
+      def ok:boolean true
+      while (i < (array_length f.params)) {
+        def pn:string (itemAt f.params i)
+        def s:string (itemAt f.psorts i)
+        if (s == "") {
+          ok = false
+        }
+        def bn:string ("a_" + (this.clean(pn)))
+        set env pn bn
+        set types pn s
+        if (itemAt f.pelems i) {
+          set elemKnown pn true
+        }
+        push sig ("(" + bn + " " + s + ")")
+        i = i + 1
+      }
+      def body:string ""
+      if (!null? f.body) {
+        def b:CodeNode f.body
+        def saveCount:int (array_length obligations)
+        def saveErr:int (array_length errors)
+        body = (this.bodyTerm(b.children 0 f))
+        ; the recursive calls seen here are checked below, over constants
+        while ((array_length obligations) > saveCount) {
+          removeLast obligations
+        }
+        while ((array_length errors) > saveErr) {
+          removeLast errors
+          removeLast errorNodes
+        }
+      }
+      if (((body == "") || (false == ok)) || (f.retSort == "")) {
+        this.fail((unwrap f.node) ("-verify: the @(spec) function " + f.name + " must be int/boolean/array valued, with `def`s, `if` … `return` and one value per path"))
+        continue
+      }
+      push heads ("(" + f.smtName + " (" + (join sig " ") + ") " + f.retSort + ")")
+      push bodies body
+    }
+    if ((array_length heads) > 0) {
+      push defs ("(define-funs-rec (" + (join heads " ") + ") (" + (join bodies " ") + "))")
+    }
+    ; termination: the same body over constants, with the requires as facts
+    for fns f2:VfFn fi2 {
+      if (false == f2.isSpecFn) {
+        continue
+      }
+      if (null? f2.body) {
+        continue
+      }
+      this.startFn(f2)
+      inSpec = true
+      def b2:CodeNode f2.body
+      this.bodyTerm(b2.children 0 f2)
+      inSpec = false
+    }
+  }
+
+  ; ---------------------------------------------------------------------
+  ; Z3
+  ; ---------------------------------------------------------------------
+
+  ; `lean`: without the facts that mention a @(spec) function -- fewer
+  ; assumptions, so a proof without them still holds, and z3 is not lost
+  ; unfolding a recursive definition it does not need
+  fn script:string (o:VfObligation withModel:boolean lean:boolean) {
+    def lines:[string]
+    push lines "(set-option :produce-models true)"
+    for defs d0:string d0i {
+      push lines d0
+    }
+    for decls d:string di {
+      push lines d
+    }
+    def k:int o.factStart
+    while (k < o.factCount) {
+      def fk:string (itemAt facts k)
+      if ((false == lean) || ((indexOf fk "(sf_") < 0)) {
+        push lines fk
+      }
+      k = k + 1
+    }
+    push lines ("(assert (not (=> " + o.pc + " " + o.goal + ")))")
+    push lines "(check-sat)"
+    if (withModel && ((array_length o.watch) > 0)) {
+      def terms:[string]
+      for o.watch w:string wi {
+        def p:[string] (strsplit w "=")
+        push terms (itemAt p 1)
+      }
+      push lines ("(get-value (" + (join terms " ") + "))")
+    }
+    return (join lines "\n")
+  }
+
+  fn z3Path:string () {
+    def e@(optional):string (env_var "RANGER_Z3")
+    if (!null? e) {
+      def p:string (unwrap e)
+      if ((strlen p) > 0) {
+        return p
+      }
+    }
+    return "z3"
+  }
+
+  ; [exit, stdout, stderr] of z3 on one script
+  fn runZ3:[string] (smt:string dir:string name:string) {
+    return (this.runZ3t(smt dir name queryTimeout))
+  }
+
+  fn runZ3t:[string] (smt:string dir:string name:string perQuery:string) {
+    write_file dir name smt
+    def args:[string]
+    push args perQuery
+    push args "-T:900"
+    push args (dir + "/" + name)
+    def res:[string] (run_process_result (this.z3Path()) args "" true ([] _:string ()))
+    return res
+  }
+
+  ; the parameter values of a counterexample, as `v = 5, lo = 0`
+  fn model:string (o:VfObligation out:string) {
+    def parts:[string]
+    for o.watch w:string wi {
+      def p:[string] (strsplit w "=")
+      def nm:string (itemAt p 0)
+      def term:string (itemAt p 1)
+      def at:int (indexOf out ("(" + term + " "))
+      if (at >= 0) {
+        def rest:string (substring out (at + (strlen term) + 2) (strlen out))
+        def endAt:int (indexOf rest ")")
+        def v:string (substring rest 0 endAt)
+        if (startsWith v "(- ") {
+          def close:int (indexOf rest "))")
+          v = ("-" + (substring rest 3 close))
+        }
+        push parts (nm + " = " + (trim v))
+      }
+    }
+    return (join parts ", ")
+  }
+
+  fn solve:void (dir:string) {
+    def n:int (array_length obligations)
+    if (n == 0) {
+      return
+    }
+    ; one z3 run for all of them: each query between push and pop
+    def lines:[string]
+    for defs d0:string d0i {
+      push lines d0
+    }
+    for decls d:string di {
+      push lines d
+    }
+    for obligations o:VfObligation oi {
+      push lines "(push)"
+      def k:int o.factStart
+      while (k < o.factCount) {
+        push lines (itemAt facts k)
+        k = k + 1
+      }
+      push lines ("(assert (not (=> " + o.pc + " " + o.goal + ")))")
+      push lines "(check-sat)"
+      push lines "(pop)"
+    }
+    def res:[string] (this.runZ3((join lines "\n") dir "verify.smt2"))
+    def code:string (itemAt res 0)
+    def errAt:int (indexOf (itemAt res 1) "(error")
+    if (errAt >= 0) {
+      def eo:VfObligation (itemAt obligations 0)
+      def rest:string (substring (itemAt res 1) errAt (strlen (itemAt res 1)))
+      def nl:int (indexOf rest "\n")
+      if (nl > 0) {
+        rest = (substring rest 0 nl)
+      }
+      this.fail((unwrap eo.node) ("-verify: internal error, z3 refused the query: " + rest))
+      return
+    }
+    def answers:[string]
+    for (strsplit (itemAt res 1) "\n") ln:string li {
+      def t:string (trim ln)
+      if (((t == "sat") || (t == "unsat")) || (t == "unknown")) {
+        push answers t
+      }
+    }
+    if ((array_length answers) != n) {
+      def why:string (itemAt res 2)
+      if ((strlen why) == 0) {
+        why = (itemAt res 1)
+      }
+      if (code == "-1") {
+        why = ("could not run " + (this.z3Path()) + " (put z3 on PATH or set RANGER_Z3): " + why)
+      }
+      def o0:VfObligation (itemAt obligations 0)
+      this.fail((unwrap o0.node) ("-verify: z3 did not answer every query: " + why))
+      return
+    }
+    solving = true
+    def i:int 0
+    while (i < n) {
+      def o:VfObligation (itemAt obligations i)
+      failAuto = o.auto
+      def a:string (itemAt answers i)
+      if (a == "unknown") {
+        def lres:[string] (this.runZ3((this.script(o false true)) dir "verify-lean.smt2"))
+        if ((indexOf (itemAt lres 1) "unsat") >= 0) {
+          a = "unsat"
+        }
+      }
+      if (a != "unsat") {
+        def src:string ""
+        if (!null? o.node) {
+          def nd:CodeNode o.node
+          src = (trim (nd.getSource()))
+          if ((strlen src) > 120) {
+            src = ((substring src 0 117) + "...")
+          }
+        }
+        def msg:string ("-verify: " + o.fnName + ": " + o.what + " may not hold: " + src)
+        if (a == "sat") {
+          def mres:[string] (this.runZ3((this.script(o true false)) dir "verify-cex.smt2"))
+          def m:string (this.model(o (itemAt mres 1)))
+          if ((strlen m) > 0) {
+            msg = msg + "  (counterexample: " + m + ")"
+          }
+        } {
+          msg = msg + "  (z3: " + a + ")"
+        }
+        this.fail((unwrap o.node) msg)
+      }
+      i = i + 1
+    }
+    failAuto = false
+    solving = false
+  }
+}
+
+extension RangerFlowParser {
+
+  fn isSpecHead:boolean (head:string) {
+    return ((((head == "fn") || (head == "sfn")) || ((head == "static") || (head == "Constructor"))) || (head == "constructor"))
+  }
+
+  ; `} spec { … }` comes off the declaration like `} doc { … }`; the spec
+  ; statements of its body (invariant, decreases, assert, assume) are kept
+  ; for the checker and taken off by StripSpecStatements.
+  fn DetachSpecBlocks:void (node@(lives):CodeNode ctx:RangerAppWriterContext) {
+    def cnt:int (node.chlen())
+    if (cnt > 2) {
+      def tailWord:CodeNode (at node.children (cnt - 2))
+      def tailBlock:CodeNode (at node.children (cnt - 1))
+      if ((tailWord.vref == "spec") && tailBlock.is_block_node) {
+        def head:string (node.getVRefAt(0))
+        if (this.isSpecHead(head)) {
+          node.has_spec_tail = true
+          node.specNode = tailBlock
+          remove node.children (cnt - 1)
+          remove node.children (cnt - 2)
+        }
+      }
+    }
+    if (node.isFirstVref("spec")) {
+      if ((node.chlen()) == 2) {
+        def second:CodeNode (node.getSecond())
+        if (second.is_block_node) {
+          ctx.addError(node "spec block is not attached to a function. Write it as the tail of the function: `} spec { … }`")
+        }
+      }
+    }
+    for node.children ch@(lives):CodeNode i {
+      this.DetachSpecBlocks(ch ctx)
+    }
+  }
+
+  ; `refine Name (params) :base where p …` at the top level, or in a class
+  fn CollectRefines:void (node@(lives):CodeNode out:[VfRefine] ctx:RangerAppWriterContext) {
+    def kept:[CodeNode]
+    def changed:boolean false
+    for node.children ch@(lives):CodeNode i {
+      if ((ch.isFirstVref("refine")) && ((ch.chlen()) >= 4)) {
+        def r:VfRefine (new VfRefine ())
+        def nm:CodeNode (itemAt ch.children 1)
+        r.name = nm.vref
+        r.base = nm.type_name
+        def k:int 2
+        def inWhere:boolean false
+        while (k < (ch.chlen())) {
+          def c:CodeNode (itemAt ch.children k)
+          if inWhere {
+            push r.preds c
+          } {
+            if ((false == c.expression) && (c.vref == "where")) {
+              inWhere = true
+            } {
+              if (c.expression && (false == c.infix_operator)) {
+                ; the value parameters
+                for c.children p:CodeNode pi {
+                  push r.paramNames p.vref
+                }
+              }
+              if ((false == c.expression) && ((strlen c.type_name) > 0)) {
+                r.base = c.type_name
+              }
+            }
+          }
+          k = k + 1
+        }
+        if ((r.base == "") || ((array_length r.preds) == 0)) {
+          ctx.addError(ch "refine needs a base type and a predicate: `refine Name :int where (it >= 0)`")
+        }
+        push out r
+        changed = true
+      } {
+        push kept ch
+      }
+    }
+    if changed {
+      node.children = kept
+    }
+    for node.children c2@(lives):CodeNode i2 {
+      this.CollectRefines(c2 out ctx)
+    }
+  }
+
+  ; every name typed by a refinement gets its base type; the refinement is
+  ; kept on the node for the checker
+  fn ApplyRefines:void (node@(lives):CodeNode rs:[VfRefine]) {
+    if ((strlen node.type_name) > 0) {
+      for rs r:VfRefine ri {
+        if (node.type_name == r.name) {
+          node.vf_refine = r.name
+          node.type_name = r.base
+          if node.has_type_annotation {
+            node.vf_refine_args = node.type_annotation
+            node.has_type_annotation = false
+          }
+        }
+      }
+    }
+    for node.children ch@(lives):CodeNode i {
+      this.ApplyRefines(ch rs)
+    }
+  }
+
+  fn isSpecStatement:boolean (n:CodeNode) {
+    if ((array_length n.children) == 0) {
+      return false
+    }
+    def f:CodeNode (itemAt n.children 0)
+    if f.expression {
+      return false
+    }
+    def h:string f.vref
+    return (((h == "invariant") || (h == "decreases")) || ((h == "assert") || (h == "assume")))
+  }
+
+  ; only inside functions with a spec tail: elsewhere `assert` may be a
+  ; function of the program
+  ; -verify-all: each warning with its place, then the totals
+  fn ReportAll:void (chk:VfChecker checked:int) {
+    def fnsWarned:[string]
+    def i:int 0
+    while (i < (array_length chk.warnings)) {
+      def wn:CodeNode (itemAt chk.warnNodes i)
+      def at:string ""
+      if (!null? wn.code) {
+        def sc:SourceCode (unwrap wn.code)
+        at = ((wn.getFilename()) + ":" + ((sc.getLine(wn.sp)) + 1) + ": ")
+      }
+      def w:string (itemAt chk.warnings i)
+      print ("warning: " + at + w)
+      def rest:string (substring w 9 (strlen w))
+      def colon:int (indexOf rest ":")
+      if (colon > 0) {
+        def fname:string (substring rest 0 colon)
+        if ((indexOf fnsWarned fname) < 0) {
+          push fnsWarned fname
+        }
+      }
+      i = i + 1
+    }
+    def autoN:int 0
+    for chk.fns f:VfFn fi {
+      if f.auto {
+        autoN = autoN + 1
+      }
+    }
+    if (checked == 0) {
+      return
+    }
+    print ("-verify-all: " + checked + " functions (" + autoN + " without a spec), " + (array_length chk.obligations) + " checks, " + ((array_length chk.obligations) - (array_length chk.warnings)) + " proved, " + (array_length chk.warnings) + " warnings in " + (array_length fnsWarned) + " functions")
+    if ((array_length chk.skipped) > 0) {
+      print ("-verify-all: partly checked (a construct the checker does not model): " + (join chk.skipped ", "))
+    }
+  }
+
+  fn StripSpecStatements:void (node@(lives):CodeNode) {
+    if node.has_spec_tail {
+      this.StripSpecIn(node)
+      return
+    }
+    for node.children c@(lives):CodeNode i {
+      this.StripSpecStatements(c)
+    }
+  }
+
+  fn StripSpecIn:void (node@(lives):CodeNode) {
+    if node.is_block_node {
+      def kept:[CodeNode]
+      for node.children ch@(lives):CodeNode i {
+        if (false == (this.isSpecStatement(ch))) {
+          push kept ch
+        }
+      }
+      node.children = kept
+    }
+    for node.children c@(lives):CodeNode i {
+      this.StripSpecIn(c)
+    }
+  }
+
+  fn hasSpecAnnotation:boolean (nm:CodeNode) {
+    if (false == nm.has_vref_annotation) {
+      return false
+    }
+    if (null? nm.vref_annotation) {
+      return false
+    }
+    def an:CodeNode nm.vref_annotation
+    for an.children c:CodeNode i {
+      if ((false == c.expression) && (c.vref == "spec")) {
+        return true
+      }
+    }
+    return false
+  }
+
+  ; the functions with a spec tail or a @(spec) name, with their class
+  fn CollectSpecFns:void (node:CodeNode clsName:string chk:VfChecker) {
+    def cls:string clsName
+    if (((node.isFirstVref("class")) || (node.isFirstVref("record"))) && ((node.chlen()) >= 2)) {
+      def cn:CodeNode (node.getSecond())
+      cls = cn.vref
+    }
+    def head:string ""
+    if ((node.chlen()) > 0) {
+      head = (node.getVRefAt(0))
+    }
+    def isFnNode:boolean (this.isSpecHead(head))
+    def specFn:boolean false
+    if (isFnNode && (head != "Constructor")) {
+      def at0:int 1
+      if (head == "static") {
+        at0 = 2
+      }
+      if (at0 < (node.chlen())) {
+        def nm0:CodeNode (itemAt node.children at0)
+        specFn = (this.hasSpecAnnotation(nm0))
+      }
+    }
+    def autoFn:boolean false
+    if (isFnNode && (false == (node.has_spec_tail || specFn)) && chk.checkAll && (head != "Constructor")) {
+      autoFn = (chk.wantsAuto(node cls))
+    }
+    if (isFnNode && ((node.has_spec_tail || specFn) || autoFn)) {
+      if (!null? (env_var "RANGER_VERIFY_DUMP")) {
+        this.VerifyDump(node "")
+      }
+      def f:VfFn (new VfFn ())
+      f.node = node
+      f.clsName = cls
+      f.isSpecFn = specFn
+      f.auto = autoFn
+      def at:int 1
+      if ((head == "static") && ((node.chlen()) > 1)) {
+        at = 2
+      }
+      if ((head == "Constructor") || (head == "constructor")) {
+        f.name = head
+        at = 0
+      } {
+        def nm:CodeNode (itemAt node.children at)
+        f.name = nm.vref
+        f.retSort = (chk.sortOfDecl(nm))
+      }
+      f.smtName = ("sf_" + (chk.clean(cls)) + "_" + (chk.clean(f.name)))
+      if ((at + 2) < (node.chlen())) {
+        def ps:CodeNode (itemAt node.children (at + 1))
+        for ps.children p:CodeNode pi {
+          push f.params p.vref
+          push f.psorts (chk.sortOfDecl(p))
+          push f.pelems (chk.elemOfDecl(p))
+          for (chk.predsOfDecl(p)) pp:VfPred ppi {
+            push f.ppreds pp
+            push f.ppredOf pi
+          }
+        }
+        f.body = (itemAt node.children (at + 2))
+      }
+      if (!null? node.specNode) {
+        def sp:CodeNode node.specNode
+        for sp.children line:CodeNode li {
+          def lh:string ""
+          if ((array_length line.children) > 0) {
+            def l0:CodeNode (itemAt line.children 0)
+            lh = l0.vref
+          }
+          def k:int 1
+          while (k < (array_length line.children)) {
+            def e:CodeNode (itemAt line.children k)
+            if (lh == "requires") {
+              push f.requires e
+            }
+            if (lh == "ensures") {
+              push f.ensures e
+            }
+            if (lh == "decreases") {
+              push f.decreases e
+            }
+            k = k + 1
+          }
+        }
+      }
+      push chk.fns f
+    }
+    for node.children ch:CodeNode i {
+      this.CollectSpecFns(ch cls chk)
+    }
+  }
+
+  ; -verify: prove every spec in the program, then take the specs off
+  fn VerifySpecs:void (node@(lives):CodeNode ctx:RangerAppWriterContext) {
+    this.DetachSpecBlocks(node ctx)
+    def chk:VfChecker (new VfChecker ())
+    this.CollectRefines(node chk.refines ctx)
+    if ((array_length chk.refines) > 0) {
+      this.ApplyRefines(node chk.refines)
+    }
+    def all:boolean (ctx.hasCompilerFlag("verify-all"))
+    if ((ctx.hasCompilerFlag("verify")) || all) {
+      if all {
+        chk.checkAll = true
+        chk.queryTimeout = "-t:3000"
+        chk.allSums = (ctx.hasCompilerFlag("verify-overflow"))
+        if (!null? node.code) {
+          chk.entryFile = (node.getFilename())
+        }
+        def onlyS:string (ctx.getCompilerSetting("verify-only"))
+        if (onlyS != "") {
+          for (strsplit onlyS ",") os:string osi {
+            if ((trim os) != "") {
+              push chk.only (trim os)
+            }
+          }
+        }
+      }
+      this.CollectSpecFns(node "" chk)
+      chk.defineSpecFns()
+      def checked:int 0
+      for chk.fns f:VfFn fi {
+        if (false == f.isSpecFn) {
+          chk.z3Dir = (?? (env_var "TMPDIR") "/tmp")
+          chk.checkFn(f)
+          checked = checked + 1
+        }
+      }
+      def dir:string (?? (env_var "TMPDIR") "/tmp")
+      chk.solve(dir)
+      def i:int 0
+      while (i < (array_length chk.errors)) {
+        ctx.addError((itemAt chk.errorNodes i) (itemAt chk.errors i))
+        i = i + 1
+      }
+      if all {
+        this.ReportAll(chk checked)
+      } {
+        if (((array_length chk.errors) == 0) && ((array_length chk.fns) > 0)) {
+          print ("-verify: " + (array_length chk.obligations) + " obligations in " + checked + " functions proved")
+        }
+      }
+    }
+    if all {
+      this.StripSpecIn(node)
+    } {
+      this.StripSpecStatements(node)
+    }
+  }
+
+  ; RANGER_VERIFY_DUMP=1: the tree of every function the checker reads
+  fn VerifyDump:void (node:CodeNode indent:string) {
+    def s:string (indent + "[")
+    if node.expression {
+      s = s + "expr "
+    }
+    if node.is_block_node {
+      s = s + "block "
+    }
+    if node.infix_operator {
+      s = s + "infix "
+    }
+    s = s + "vref=" + node.vref + " vt=" + node.value_type + " int=" + node.int_value + " type=" + node.type_name + " arr=" + node.array_type
+    print s
+    if node.has_vref_annotation {
+      if (!null? node.vref_annotation) {
+        def an:CodeNode node.vref_annotation
+        print (indent + " vref_annotation:")
+        this.VerifyDump(an (indent + "    "))
+      }
+    }
+    if node.infix_operator {
+      if (!null? node.infix_node) {
+        def inn:CodeNode node.infix_node
+        print (indent + " infix_node:")
+        this.VerifyDump(inn (indent + "    "))
+      }
+    }
+    for node.children ch:CodeNode i {
+      this.VerifyDump(ch (indent + "  "))
+    }
+  }
+}
