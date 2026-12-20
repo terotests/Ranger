@@ -24272,6 +24272,10 @@ class RangerFlowParser  {
     if ( checked == 0 ) {
       return;
     }
+    if ( chk.errors.length > 0 ) {
+      console.log(((("-verify-all: " + checked) + " functions, ") + chk.obligations.length) + " checks: not answered (see the error)");
+      return;
+    }
     console.log(((((((((((("-verify-all: " + checked) + " functions (") + autoN) + " without a spec), ") + chk.obligations.length) + " checks, ") + (chk.obligations.length - chk.warnings.length)) + " proved, ") + chk.warnings.length) + " warnings in ") + fnsWarned.length) + " functions");
     if ( chk.skipped.length > 0 ) {
       console.log("-verify-all: partly checked (a construct the checker does not model): " + chk.skipped.join(", "));
@@ -24339,6 +24343,23 @@ class RangerFlowParser  {
       if ( at0 < node.chlen() ) {
         const nm0 = node.children[at0];
         specFn = this.hasSpecAnnotation(nm0);
+      }
+    }
+    if ( isFnNode && head != "Constructor" ) {
+      let cat = 1;
+      if ( head == "static" ) {
+        cat = 2;
+      }
+      if ( cat + 2 < node.chlen() ) {
+        const cps = node.children[(cat + 1)];
+        const cbody = node.children[(cat + 2)];
+        if ( cps.children.length == 0 && cbody.children.length == 1 ) {
+          const r0 = cbody.children[0];
+          if ( r0.isFirstVref("return") && r0.children.length == 2 ) {
+            const cnm = node.children[cat];
+            chk.constBodies[(cls + ".") + cnm.vref] = r0.children[1];
+          }
+        }
       }
     }
     let autoFn = false;
@@ -26194,10 +26215,91 @@ class VfChecker  {
     this.warnNodes = [];
     this.skipped = [];
     this.checkAll = false;
+    this.constBodies = {};
+    this.constOk = false;
     this.allSums = false;
     this.entryFile = "";
     this.only = [];
   }
+  evalConst (n0, depth) {
+    this.constOk = false;
+    if ( depth > 8 ) {
+      return 0;
+    }
+    const n = this.unInfix(n0);
+    if ( false == n.expression ) {
+      if ( n.value_type == 3 ) {
+        this.constOk = true;
+        return n.int_value;
+      }
+      return 0;
+    }
+    const cnt = n.children.length;
+    if ( cnt == 0 ) {
+      return 0;
+    }
+    const first = n.children[0];
+    if ( first.expression || first.value_type == 3 ) {
+      if ( cnt == 1 ) {
+        return this.evalConst(first, (depth + 1));
+      }
+      return 0;
+    }
+    const op = first.vref;
+    if ( cnt == 3 ) {
+      const a = this.evalConst(n.children[1], (depth + 1));
+      if ( false == this.constOk ) {
+        return 0;
+      }
+      const b = this.evalConst(n.children[2], (depth + 1));
+      if ( false == this.constOk ) {
+        return 0;
+      }
+      this.constOk = true;
+      if ( op == "+" ) {
+        return a + b;
+      }
+      if ( op == "-" ) {
+        return a - b;
+      }
+      if ( (((op == "*" && a < 1048576) && b < 1048576) && a > -1048576) && b > -1048576 ) {
+        return a * b;
+      }
+      if ( (((op == "bit_shl" && b >= 0) && b < 31) && a >= 0) && a < 1024 ) {
+        let v = a;
+        let k = 0;
+        while (k < b) {
+          v = v * 2;
+          k = k + 1;
+        };
+        return v;
+      }
+      this.constOk = false;
+      return 0;
+    }
+    return this.constCall(op, depth);
+  };
+  constCall (op, depth) {
+    this.constOk = false;
+    let key = op;
+    if ( op.indexOf(".") < 0 ) {
+      if ( (typeof(this.cur) !== "undefined" && this.cur != null )  ) {
+        const cf = this.cur;
+        key = (cf.clsName + ".") + op;
+      }
+    }
+    if ( key.startsWith("this.") ) {
+      if ( (typeof(this.cur) !== "undefined" && this.cur != null )  ) {
+        const cf2 = this.cur;
+        key = (cf2.clsName + ".") + key.substring(5, key.length );
+      }
+    }
+    if ( ( typeof(this.constBodies[key] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.constBodies, key) ) ) {
+      const body = ( Object.prototype.hasOwnProperty.call(this.constBodies, key) ? this.constBodies[key] : undefined );
+      return this.evalConst(body, (depth + 1));
+    }
+    return 0;
+  };
   squash (s) {
     return s.split("_").join("").toLowerCase();
   };
@@ -26841,6 +26943,15 @@ class VfChecker  {
         return tq;
       }
     }
+    if ( this.callArgs(n).length == 0 ) {
+      const cv = this.constCall(op, 0);
+      if ( this.constOk ) {
+        if ( cv < 0 ) {
+          return ("(- " + (0 - cv)) + ")";
+        }
+        return "" + cv;
+      }
+    }
     const callee = this.findFn(op);
     if ( (typeof(callee) !== "undefined" && callee != null )  ) {
       const cf = callee;
@@ -27385,6 +27496,10 @@ class VfChecker  {
           }
         }
         init = this.tr(rhs);
+        const rs0 = this.sortOfExpr(rhs);
+        if ( rs0 != "" && rs0 != s ) {
+          init = "";
+        }
       } else {
         if ( s == "Int" ) {
           init = "0";
@@ -27421,7 +27536,12 @@ class VfChecker  {
             return;
           }
         }
-        this.assignVar(t.vref, this.tr(rhs2), st);
+        let rt2 = this.tr(rhs2);
+        const rsort = this.sortOfExpr(rhs2);
+        if ( rsort != "" && rsort != this.varSort(t.vref) ) {
+          rt2 = "";
+        }
+        this.assignVar(t.vref, rt2, st);
       } else {
         this.tr(st.children[2]);
       }
