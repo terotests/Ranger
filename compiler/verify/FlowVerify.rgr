@@ -243,6 +243,8 @@ class VfChecker {
   ; -verify-overflow: -verify-all checks every + and - too
   def allSums:boolean false
   def entryFile:string ""
+  ; -verify-files=a,b: files whose path has one of these parts, in place of the entry file
+  def files:[string]
   def only:[string]
 
   fn squash:string (s:string) {
@@ -253,8 +255,21 @@ class VfChecker {
     if (null? fnNode.code) {
       return false
     }
-    if ((fnNode.getFilename()) != entryFile) {
-      return false
+    def fname:string (fnNode.getFilename())
+    if ((array_length files) > 0) {
+      def inFiles:boolean false
+      for files fp:string fpi {
+        if ((indexOf fname fp) >= 0) {
+          inFiles = true
+        }
+      }
+      if (inFiles == false) {
+        return false
+      }
+    } {
+      if (fname != entryFile) {
+        return false
+      }
     }
     if ((array_length only) == 0) {
       return true
@@ -306,6 +321,17 @@ class VfChecker {
     if (this.isSeq(sort)) {
       this.fact(("(<= (seq.len " + nm + ") 2147483647)"))
     }
+    return nm
+  }
+
+  ; a long path condition gets a name: an if/else merge repeats the
+  ; condition before it in both arms, so unnamed it doubles per statement
+  fn namePc:string (p:string) {
+    if ((strlen p) < 120) {
+      return p
+    }
+    def nm:string (this.fresh("pc" "Bool"))
+    this.fact(("(= " + nm + " " + p + ")"))
     return nm
   }
 
@@ -1448,7 +1474,7 @@ class VfChecker {
       push pcs b2.pc
     }
     env = merged
-    pc = ("(or " + (join pcs " ") + ")")
+    pc = (this.namePc(("(or " + (join pcs " ") + ")")))
   }
 
   ; any turn: the changed locals hold any values the invariant allows
@@ -1590,7 +1616,7 @@ class VfChecker {
       if ((pcThen == "false") && (pcElse == "false")) {
         pc = "false"
       } {
-        pc = ("(or " + pcThen + " " + pcElse + ")")
+        pc = (this.namePc(("(or " + pcThen + " " + pcElse + ")")))
       }
       return
     }
@@ -2785,6 +2811,16 @@ extension RangerFlowParser {
       head = (node.getVRefAt(0))
     }
     def isFnNode:boolean (this.isSpecHead(head))
+    ; a bare `static` / `fn` word in data (a quoted list) has no name
+    if (isFnNode && (head != "Constructor") && (head != "constructor")) {
+      def minLen:int 2
+      if (head == "static") {
+        minLen = 3
+      }
+      if ((node.chlen()) < minLen) {
+        isFnNode = false
+      }
+    }
     def specFn:boolean false
     if (isFnNode && (head != "Constructor")) {
       def at0:int 1
@@ -2901,6 +2937,14 @@ extension RangerFlowParser {
         chk.allSums = (ctx.hasCompilerFlag("verify-overflow"))
         if (!null? node.code) {
           chk.entryFile = (node.getFilename())
+        }
+        def filesS:string (ctx.getCompilerSetting("verify-files"))
+        if (filesS != "") {
+          for (strsplit filesS ",") fs:string fsi {
+            if ((trim fs) != "") {
+              push chk.files (trim fs)
+            }
+          }
         }
         def onlyS:string (ctx.getCompilerSetting("verify-only"))
         if (onlyS != "") {

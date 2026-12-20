@@ -24333,7 +24333,16 @@ class RangerFlowParser  {
     if ( node.chlen() > 0 ) {
       head = node.getVRefAt(0);
     }
-    const isFnNode = this.isSpecHead(head);
+    let isFnNode = this.isSpecHead(head);
+    if ( (isFnNode && head != "Constructor") && head != "constructor" ) {
+      let minLen = 2;
+      if ( head == "static" ) {
+        minLen = 3;
+      }
+      if ( node.chlen() < minLen ) {
+        isFnNode = false;
+      }
+    }
     let specFn = false;
     if ( isFnNode && head != "Constructor" ) {
       let at0 = 1;
@@ -24455,6 +24464,19 @@ class RangerFlowParser  {
         chk.allSums = ctx.hasCompilerFlag("verify-overflow");
         if ( (typeof(node.code) !== "undefined" && node.code != null )  ) {
           chk.entryFile = node.getFilename();
+        }
+        const filesS = ctx.getCompilerSetting("verify-files");
+        if ( filesS != "" ) {
+          // Loop start
+          {
+            const __rg_list = filesS.split(",");
+            for ( let fsi = 0; fsi < __rg_list.length; fsi++) {
+              var fs = __rg_list[fsi];
+              if ( fs.trim() != "" ) {
+                chk.files.push(fs.trim());
+              }
+            }
+          }
         }
         const onlyS = ctx.getCompilerSetting("verify-only");
         if ( onlyS != "" ) {
@@ -26219,6 +26241,7 @@ class VfChecker  {
     this.constOk = false;
     this.allSums = false;
     this.entryFile = "";
+    this.files = [];
     this.only = [];
   }
   evalConst (n0, depth) {
@@ -26307,8 +26330,22 @@ class VfChecker  {
     if ( (fnNode.code == null) ) {
       return false;
     }
-    if ( fnNode.getFilename() != this.entryFile ) {
-      return false;
+    const fname = fnNode.getFilename();
+    if ( this.files.length > 0 ) {
+      let inFiles = false;
+      // Loop start
+      for ( const fp of this.files) {
+        if ( fname.indexOf(fp) >= 0 ) {
+          inFiles = true;
+        }
+      }
+      if ( inFiles == false ) {
+        return false;
+      }
+    } else {
+      if ( fname != this.entryFile ) {
+        return false;
+      }
     }
     if ( this.only.length == 0 ) {
       return true;
@@ -26356,6 +26393,14 @@ class VfChecker  {
     if ( this.isSeq(sort) ) {
       this.fact(("(<= (seq.len " + nm) + ") 2147483647)");
     }
+    return nm;
+  };
+  namePc (p) {
+    if ( p.length < 120 ) {
+      return p;
+    }
+    const nm = this.fresh("pc", "Bool");
+    this.fact(((("(= " + nm) + " ") + p) + ")");
     return nm;
   };
   clean (s) {
@@ -27462,7 +27507,7 @@ class VfChecker  {
       pcs.push(b2.pc);
     }
     this.env = merged;
-    this.pc = ("(or " + pcs.join(" ")) + ")";
+    this.pc = this.namePc((("(or " + pcs.join(" ")) + ")"));
   };
   loopHead (body) {
     let mod = [];
@@ -27603,7 +27648,7 @@ class VfChecker  {
       if ( pcThen == "false" && pcElse == "false" ) {
         this.pc = "false";
       } else {
-        this.pc = ((("(or " + pcThen) + " ") + pcElse) + ")";
+        this.pc = this.namePc((((("(or " + pcThen) + " ") + pcElse) + ")"));
       }
       return;
     }
