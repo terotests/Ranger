@@ -94,6 +94,18 @@ class VfLoop {
   def idxName:string ""
   def idxTerm:string ""
   def breaks:[VfSnap]
+  ; the states at the end of each turn, while inferring invariants
+  def probeEnds:[VfSnap]
+}
+
+; A candidate loop invariant, tried by VfChecker.inferInvariants: `kind` of
+; the int local `v`, the array `a` and the value `entry` it had before the
+; loop.
+class VfCand {
+  def kind:string ""
+  def v:string ""
+  def a:string ""
+  def entry:string ""
 }
 
 class VfChecker {
@@ -122,6 +134,10 @@ class VfChecker {
   def inSpec:boolean false
   def watch:[string]
   def loops:[VfLoop]
+  ; executing a loop body only to find its invariants: ends of turns are
+  ; recorded, not checked, and everything it adds is taken back
+  def probing:boolean false
+  def z3Dir:string "/tmp"
 
   fn fail:void (node:CodeNode msg:string) {
     push errors msg
@@ -185,6 +201,10 @@ class VfChecker {
       }
       return "(Seq Int)"
     }
+    ; a `buffer` (Rust Vec<u8>): a sequence of bytes 0 … 255
+    if (v.type_name == "buffer") {
+      return "(Seq Int)"
+    }
     return (this.sortOfName(v.type_name))
   }
 
@@ -195,12 +215,15 @@ class VfChecker {
     if (t == "boolean") {
       return "Bool"
     }
+    if (t == "buffer") {
+      return "(Seq Int)"
+    }
     return ""
   }
 
   ; are the elements of an array declaration modelled
   fn elemOfDecl:boolean (v:CodeNode) {
-    return ((v.array_type == "int") || (v.array_type == "boolean"))
+    return (((v.array_type == "int") || (v.array_type == "boolean")) || (v.type_name == "buffer"))
   }
 
   fn fact:void (f:string) {
@@ -423,6 +446,12 @@ class VfChecker {
     if ((((op == "+") || (op == "-")) || ((op == "*") || (op == "idiv"))) || (op == "array_length")) {
       return "Int"
     }
+    if ((op == "buffer_length") || (op == "buffer_get")) {
+      return "Int"
+    }
+    if (((op == "buffer_alloc") || (op == "rs_bytes_push")) || (op == "RsBytes.filled")) {
+      return "(Seq Int)"
+    }
     if (op == "[]") {
       if (cnt >= 2) {
         if ((this.sortOfExpr((itemAt n.children 1))) == "Bool") {
@@ -577,6 +606,50 @@ class VfChecker {
       }
       return ("(seq.len " + s + ")")
     }
+    if ((op == "buffer_length") && (cnt == 2)) {
+      def bs:string (this.tr((itemAt n.children 1)))
+      if (bs == "") {
+        return ""
+      }
+      return ("(seq.len " + bs + ")")
+    }
+    ; a byte read: in bounds, and the value is 0 … 255
+    if ((op == "buffer_get") && (cnt == 3)) {
+      def bs2:string (this.tr((itemAt n.children 1)))
+      def bix:string (this.tr((itemAt n.children 2)))
+      if ((bs2 == "") || (bix == "")) {
+        return ""
+      }
+      this.inBounds(bs2 bix n0)
+      def bt:string ("(seq.nth " + bs2 + " " + bix + ")")
+      this.fact(("(=> (and (<= 0 " + bix + ") (< " + bix + " (seq.len " + bs2 + "))) (and (<= 0 " + bt + ") (<= " + bt + " 255)))"))
+      return bt
+    }
+    if ((op == "rs_bytes_push") && (cnt == 3)) {
+      def pb:string (this.tr((itemAt n.children 1)))
+      def pv:string (this.tr((itemAt n.children 2)))
+      if (pb == "") {
+        return ""
+      }
+      if (pv == "") {
+        pv = (this.fresh("byte" "Int"))
+      }
+      return ("(seq.++ " + pb + " (seq.unit " + pv + "))")
+    }
+    ; a new buffer of n bytes
+    if ((((op == "buffer_alloc") && (cnt == 2)) || (op == "RsBytes.filled")) && (false == inSpec)) {
+      def bargs:[CodeNode] (this.callArgs(n))
+      if ((array_length bargs) == 0) {
+        return ""
+      }
+      def ln:string (this.tr((itemAt bargs ((array_length bargs) - 1))))
+      def nb:string (this.fresh("buf" "(Seq Int)"))
+      if (ln != "") {
+        this.oblige(("(>= " + ln + " 0)") n0 "buffer size >= 0")
+        this.fact(("(= (seq.len " + nb + ") " + ln + ")"))
+      }
+      return nb
+    }
     if ((op == "itemAt") && (cnt == 3)) {
       def s:string (this.tr((itemAt n.children 1)))
       def ix:string (this.tr((itemAt n.children 2)))
@@ -618,7 +691,16 @@ class VfChecker {
     }
     if (cnt == 3) {
       def l:string (this.tr((itemAt n.children 1)))
+      ; `a && b`, `a || b`, `a implies b`: b is evaluated only when a lets it
+      def pcSave:string pc
+      if ((l != "") && (((op == "&&") || (op == "implies")))) {
+        pc = ("(and " + pc + " " + l + ")")
+      }
+      if ((l != "") && (op == "||")) {
+        pc = ("(and " + pc + " (not " + l + "))")
+      }
       def r:string (this.tr((itemAt n.children 2)))
+      pc = pcSave
       if (op == "&&") {
         if ((l == "") || (r == "")) {
           return ""
@@ -867,7 +949,7 @@ class VfChecker {
   }
 
   fn isMutOp:boolean (h:string) {
-    return (((((h == "push") || (h == "set_at")) || ((h == "set") || (h == "removeLast"))) || (((h == "remove_index") || (h == "clear")) || ((h == "insert") || (h == "remove")))) || (h == "reverse"))
+    return (((((h == "push") || (h == "set_at")) || ((h == "set") || (h == "removeLast"))) || (((h == "remove_index") || (h == "clear")) || ((h == "insert") || (h == "remove")))) || ((h == "reverse") || (h == "buffer_set")))
   }
 
   fn isPureOp:boolean (h:string) {
@@ -875,6 +957,9 @@ class VfChecker {
       return true
     }
     if ((((h == "invariant") || (h == "decreases")) || ((h == "assert") || (h == "assume"))) || (this.isCmp(h))) {
+      return true
+    }
+    if (((h == "buffer_get") || (h == "buffer_length")) || ((h == "rs_bytes_push") || (h == "buffer_alloc"))) {
       return true
     }
     if ((((h == "+") || (h == "-")) || ((h == "*") || (h == "idiv"))) || (((h == "&&") || (h == "||")) || ((h == "!") || (h == "?")))) {
@@ -1110,7 +1195,8 @@ class VfChecker {
   ; an array local given the value of another array variable would alias it
   fn noAlias:boolean (rhs:CodeNode node:CodeNode) {
     def av:string (this.arrayVar(rhs))
-    if (av != "") {
+    ; a temporary of the Rust lowering (`rs__…`) is read once, right here
+    if ((av != "") && (false == (startsWith av "rs__"))) {
       this.fail(node "-verify: an array assigned from another array variable would alias it; that is not supported in a function with a spec")
       return false
     }
@@ -1119,6 +1205,13 @@ class VfChecker {
 
   ; the checks at the end of a turn (and at `continue`)
   fn endOfTurn:void (lp:VfLoop) {
+    if probing {
+      def pe:VfSnap (new VfSnap ())
+      pe.pc = pc
+      pe.env = (this.copyMap(env))
+      push lp.probeEnds pe
+      return
+    }
     def saveEnv:[string:string] env
     if (lp.idxName != "") {
       def e2:[string:string] (this.copyMap(env))
@@ -1427,7 +1520,7 @@ class VfChecker {
       this.assignVar(av ("(seq.++ " + cur0 + " (seq.unit " + v + "))") st)
       return
     }
-    if (((h == "set_at") || (h == "set")) && (cnt >= 4)) {
+    if ((((h == "set_at") || (h == "set")) || (h == "buffer_set")) && (cnt >= 4)) {
       def ix:string (this.tr((itemAt st.children 2)))
       def v2:string (this.tr((itemAt st.children 3)))
       if (ix == "") {
@@ -1463,6 +1556,263 @@ class VfChecker {
     this.havoc(av)
   }
 
+
+  ; ------------------------------------------------ inferred invariants
+
+  ; The value of a candidate in the current state, or "".
+  fn candTerm:string (c:VfCand) {
+    if (false == (has env c.v)) {
+      return ""
+    }
+    def vt:string (unwrap (get env c.v))
+    if (c.kind == "ge0") {
+      return ("(<= 0 " + vt + ")")
+    }
+    if (c.kind == "geEntry") {
+      return ("(>= " + vt + " " + c.entry + ")")
+    }
+    if (c.kind == "leEntry") {
+      return ("(<= " + vt + " " + c.entry + ")")
+    }
+    if (c.kind == "leLen") {
+      if (false == (has env c.a)) {
+        return ""
+      }
+      return ("(<= " + vt + " (seq.len " + (unwrap (get env c.a)) + "))")
+    }
+    if (c.kind == "lenGeEntry") {
+      return ("(>= (seq.len " + vt + ") " + c.entry + ")")
+    }
+    return ""
+  }
+
+  fn mkCand:VfCand (kind:string v:string a:string entry:string) {
+    def c:VfCand (new VfCand ())
+    c.kind = kind
+    c.v = v
+    c.a = a
+    c.entry = entry
+    return c
+  }
+
+  ; One z3 run: does each goal follow from the facts of this function?
+  fn checkGoals:[boolean] (goals:[string]) {
+    def ok:[boolean]
+    if ((array_length goals) == 0) {
+      return ok
+    }
+    def lines:[string]
+    for defs d0:string d0i {
+      push lines d0
+    }
+    for decls d:string di {
+      push lines d
+    }
+    def k:int fnFactStart
+    while (k < (array_length facts)) {
+      push lines (itemAt facts k)
+      k = k + 1
+    }
+    for goals g:string gi {
+      push lines "(push)"
+      push lines ("(assert (not " + g + "))")
+      push lines "(check-sat)"
+      push lines "(pop)"
+    }
+    ; a guess that z3 cannot settle quickly is dropped, not waited for
+    def res:[string] (this.runZ3t((join lines "\n") z3Dir "verify-infer.smt2" "-t:1500"))
+    def answers:[string]
+    for (strsplit (itemAt res 1) "\n") ln:string li {
+      def t:string (trim ln)
+      if (((t == "sat") || (t == "unsat")) || (t == "unknown")) {
+        push answers t
+      }
+    }
+    def i:int 0
+    while (i < (array_length goals)) {
+      def yes:boolean false
+      if (i < (array_length answers)) {
+        yes = ((itemAt answers i) == "unsat")
+      }
+      push ok yes
+      i = i + 1
+    }
+    return ok
+  }
+
+  ; Simple invariants a `while` needs for its bounds and int range checks,
+  ; found without annotations (Houdini): candidates that hold on entry are
+  ; assumed at the head, the body is run once, and a candidate that does not
+  ; hold at the end of every turn is dropped, until none drops. What is left
+  ; is inductive, so it holds at every loop head.
+  fn inferInvariants:[VfCand] (st:CodeNode lp:VfLoop) {
+    def none:[VfCand]
+    if inSpec {
+      return none
+    }
+    def body:CodeNode (itemAt st.children 2)
+    def mod:[string]
+    this.assigned(body mod)
+    def seqs:[string]
+    for (keys types) tn:string ti {
+      ; not the lowering's temporaries: copies of other values
+      if ((this.isSeq((unwrap (get types tn)))) && ((has env tn) && (false == (startsWith tn "rs__")))) {
+        push seqs tn
+      }
+    }
+    def cands:[VfCand]
+    for mod m:string mi {
+      if ((false == (has types m)) || (startsWith m "rs__")) {
+        continue
+      }
+      if (false == (has env m)) {
+        continue
+      }
+      def ms:string (unwrap (get types m))
+      def e0:string (unwrap (get env m))
+      if (ms == "Int") {
+        push cands (this.mkCand("ge0" m "" ""))
+        push cands (this.mkCand("geEntry" m "" e0))
+        push cands (this.mkCand("leEntry" m "" e0))
+        for seqs a:string ai {
+          push cands (this.mkCand("leLen" m a ""))
+        }
+      }
+      if (this.isSeq(ms)) {
+        push cands (this.mkCand("lenGeEntry" m "" ("(seq.len " + e0 + ")")))
+      }
+    }
+    if ((array_length cands) == 0) {
+      return none
+    }
+    ; on entry
+    def g0:[string]
+    def c0:[VfCand]
+    for cands cd:VfCand ci {
+      def t:string (this.candTerm(cd))
+      if (t != "") {
+        push g0 ("(=> " + pc + " " + t + ")")
+        push c0 cd
+      }
+    }
+    def ok0:[boolean] (this.checkGoals(g0))
+    def live:[VfCand]
+    def i:int 0
+    while (i < (array_length c0)) {
+      if (itemAt ok0 i) {
+        push live (itemAt c0 i)
+      }
+      i = i + 1
+    }
+    def round:int 0
+    while ((round < 8) && ((array_length live) > 0)) {
+      round = round + 1
+      ; the state to come back to
+      def env1:[string:string] (this.copyMap(env))
+      def pc1:string pc
+      def nFacts:int (array_length facts)
+      def nObl:int (array_length obligations)
+      def nErr:int (array_length errors)
+      def saveProbing:boolean probing
+      this.loopHead(body)
+      for lp.inv iv:CodeNode ivi {
+        def gi:string (this.specTerm(iv))
+        if (gi != "") {
+          this.factOnPath(gi)
+        }
+      }
+      for live lc:VfCand lci {
+        def lt:string (this.candTerm(lc))
+        if (lt != "") {
+          this.factOnPath(lt)
+        }
+      }
+      def cond:string (this.tr((itemAt st.children 1)))
+      if (cond == "") {
+        cond = (this.fresh("cond" "Bool"))
+      }
+      pc = ("(and " + pc + " " + cond + ")")
+      def plp:VfLoop (new VfLoop ())
+      push loops plp
+      probing = true
+      this.execBlock(body)
+      if (pc != "false") {
+        this.endOfTurn(plp)
+      }
+      probing = saveProbing
+      removeLast loops
+      ; every candidate at every end of a turn
+      def goals:[string]
+      def owner:[int]
+      def j:int 0
+      while (j < (array_length live)) {
+        def lc2:VfCand (itemAt live j)
+        for plp.probeEnds pe:VfSnap pei {
+          env = pe.env
+          def t2:string (this.candTerm(lc2))
+          if (t2 == "") {
+            t2 = "false"
+          }
+          push goals ("(=> " + pe.pc + " " + t2 + ")")
+          push owner j
+        }
+        j = j + 1
+      }
+      def okR:[boolean] (this.checkGoals(goals))
+      ; take back what the probe added
+      env = env1
+      pc = pc1
+      def f2:[string]
+      def fk:int 0
+      while (fk < nFacts) {
+        push f2 (itemAt facts fk)
+        fk = fk + 1
+      }
+      facts = f2
+      def o2:[VfObligation]
+      def ok2:int 0
+      while (ok2 < nObl) {
+        push o2 (itemAt obligations ok2)
+        ok2 = ok2 + 1
+      }
+      obligations = o2
+      def e2:[string]
+      def n2:[CodeNode]
+      def ek:int 0
+      while (ek < nErr) {
+        push e2 (itemAt errors ek)
+        push n2 (itemAt errorNodes ek)
+        ek = ek + 1
+      }
+      errors = e2
+      errorNodes = n2
+      def keep:[boolean]
+      for live lc3:VfCand l3 {
+        push keep true
+      }
+      def gk:int 0
+      while (gk < (array_length goals)) {
+        if (false == (itemAt okR gk)) {
+          set keep (itemAt owner gk) false
+        }
+        gk = gk + 1
+      }
+      def next:[VfCand]
+      def nk:int 0
+      while (nk < (array_length live)) {
+        if (itemAt keep nk) {
+          push next (itemAt live nk)
+        }
+        nk = nk + 1
+      }
+      if ((array_length next) == (array_length live)) {
+        return live
+      }
+      live = next
+    }
+    return live
+  }
+
   fn execWhile:void (st:CodeNode) {
     def body:CodeNode (itemAt st.children 2)
     def lp:VfLoop (new VfLoop ())
@@ -1476,11 +1826,19 @@ class VfChecker {
         this.oblige(g i0 "loop invariant on entry")
       }
     }
+    def found:[VfCand] (this.inferInvariants(st lp))
     this.loopHead(body)
     for lp.inv i1:CodeNode ii {
       def g:string (this.specTerm(i1))
       if (g != "") {
         this.factOnPath(g)
+      }
+    }
+    ; proved inductive below: true at every loop head
+    for found fc:VfCand fi {
+      def ft:string (this.candTerm(fc))
+      if (ft != "") {
+        this.factOnPath(ft)
       }
     }
     def c:string (this.tr((itemAt st.children 1)))
@@ -1870,9 +2228,13 @@ class VfChecker {
 
   ; [exit, stdout, stderr] of z3 on one script
   fn runZ3:[string] (smt:string dir:string name:string) {
+    return (this.runZ3t(smt dir name "-t:10000"))
+  }
+
+  fn runZ3t:[string] (smt:string dir:string name:string perQuery:string) {
     write_file dir name smt
     def args:[string]
-    push args "-t:10000"
+    push args perQuery
     push args "-T:900"
     push args (dir + "/" + name)
     def res:[string] (run_process_result (this.z3Path()) args "" true ([] _:string ()))
@@ -2257,6 +2619,7 @@ extension RangerFlowParser {
       def checked:int 0
       for chk.fns f:VfFn fi {
         if (false == f.isSpecFn) {
+          chk.z3Dir = (?? (env_var "TMPDIR") "/tmp")
           chk.checkFn(f)
           checked = checked + 1
         }

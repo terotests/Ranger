@@ -147,6 +147,23 @@ describe("-verify", () => {
     300000,
   );
 
+  it.skipIf(!Z3)("proves Vec<u8> indexes with inferred loop invariants (bytes.rs)", () => {
+    const c = compile("tests/fixtures/verify/bytes.rs", "es6", "bytes.js", ["-verify"]);
+    expect(c.ok, c.out).toBe(true);
+    expect(c.out).toMatch(/-verify: \d+ obligations in 1 functions proved/);
+    expect(run("node", [c.file]).stdout).toBe("6\n");
+    // the same loop without its `i < src.len()` guard reads past the end
+    fs.mkdirSync(OUT, { recursive: true });
+    const bad = path.join(OUT, "bytes_bad.rs");
+    fs.writeFileSync(
+      bad,
+      fs.readFileSync(path.join(ROOT, "tests/fixtures/verify/bytes.rs"), "utf8").replace("while k <= n && i < src.len()", "while k <= n"),
+    );
+    const b = compile(path.relative(ROOT, bad), "es6", "bytes_bad.js", ["-verify"]);
+    expect(b.ok).toBe(false);
+    expect(b.out).toContain("run_length: index in bounds may not hold: (buffer_get src i)");
+  }, 180000);
+
   it("without -verify the specs are taken off (es6)", () => {
     const c = compile(PROVED, "es6", "proved.js");
     expect(c.ok, c.out).toBe(true);
