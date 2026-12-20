@@ -30,6 +30,10 @@ rgrc -l=es6 src/main.rs -verify-all -verify-only=pdf_filters,decode_png
 words (case and `_` ignored; a Rust module `pdf_filters` is the class
 `PdfFilters`). Imported libraries are never checked by `-verify-all`.
 
+`-verify-files=a,b` checks the functions of every file whose path contains
+one of the parts, instead of only the entry file. The compiler checks itself
+this way: `rgrc -es6 compiler/Compiler.rgr -verify-all -verify-files=/FlowVerify.rgr`.
+
 ## What `-verify-all` checks without any spec
 
 - every `itemAt`, `buffer_get`, `set_at`, `buffer_set` index is in bounds
@@ -121,7 +125,8 @@ forms.
   something it cannot model (`switch`, an array alias) is listed as "partly
   checked".
 - A call to a function without a spec tells the checker nothing about the
-  result.
+  result, except a parameterless function whose body is one constant
+  `return` (`fn base() -> i64 { 1 << 26 }`), which is folded to its value.
 - Speed: Z3's sequence theory is slow on long functions full of array
   updates; RangerPDF's 10 filter functions take about 4 minutes.
 

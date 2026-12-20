@@ -103,6 +103,7 @@ export default defineConfig({
             { label: "Optional values", slug: "language/optionals" },
             { label: "Ownership and lifetime", slug: "language/ownership" },
             { label: "Operators", slug: "language/operators" },
+            { label: "Check the code with Z3", slug: "language/verify" },
           ],
         },
         {
