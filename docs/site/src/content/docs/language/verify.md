@@ -148,7 +148,7 @@ The statement forms are `ranger::spec_assert!(p)` and
 | --- | --- | --- |
 | RangerPDF filters | 116 checks | A negative `/Columns` value, a PNG header shorter than 13 bytes, an image size multiplication out of range. |
 | ComponentEngine (CEr) | 516 | Three crashes when the engine reads a damaged snapshot text. |
-| The Ranger compiler | 2989 | No error in the compiler. Two errors in the check itself: a path condition that doubled after each `if`, and a crash on a `static` word in data. |
+| The Ranger compiler | 3349 | No error in the compiler. Two errors in the check itself: a path condition that doubled after each `if`, and a crash on a `static` word in data. |
 
 The file `docs/VERIFY.md` in the repository has more detail. The tests are in
 `tests/verify.test.ts`.
