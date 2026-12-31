@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`-check`: check without writing.** The compiler parses, type checks and
+  runs the analyses of the selected target (`-l=`), reports the errors and
+  stops before any writer runs; no file is written and the exit status is 1
+  on errors. A strict `.rs` module with `-l=rust` is checked and not copied
+  out. rg_core (4 785 lines) checks in 1.2 s against 1.5 s for a full es6
+  build, `compiler/Compiler.rgr` in 5.8 s against 7.2 s.
+
 ### Fixed
 
 - **Rust front-end: a loop left by two labelled exits checks both.** Only

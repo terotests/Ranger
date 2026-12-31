@@ -81758,6 +81758,7 @@ class InflateBitReader  {
     this.bitPos = 0;
     this.currentByte = 0;
     this.dataLength = 0;
+    this.overrun = 0;
   }
   init (buf, offset, length) {
     this.data = buf;
@@ -81765,10 +81766,12 @@ class InflateBitReader  {
     this.dataLength = offset + length;
     this.bitPos = 0;
     this.currentByte = 0;
+    this.overrun = 0;
   };
   readBit () {
     if ( this.bitPos == 0 ) {
       if ( this.bytePos >= this.dataLength ) {
+        this.overrun = this.overrun + 1;
         return 0;
       }
       this.currentByte = this.data._view.getUint8(this.bytePos);
@@ -81798,6 +81801,7 @@ class InflateBitReader  {
   readByte () {
     this.alignToByte();
     if ( this.bytePos >= this.dataLength ) {
+      this.overrun = this.overrun + 1;
       return 0;
     }
     const b = this.data._view.getUint8(this.bytePos);
@@ -82056,7 +82060,7 @@ class Inflate  {
     this.reader.init(data, from, rest);
     this.buildFixedTables();
     let finalBlock = false;
-    while (false == finalBlock) {
+    while (false == finalBlock && this.reader.overrun == 0) {
       const bfinal = this.reader.readBit();
       const btype = this.reader.readBits(2);
       finalBlock = bfinal == 1;
@@ -82068,6 +82072,9 @@ class Inflate  {
       }
       if ( btype == 2 ) {
         this.decompressDynamic();
+      }
+      if ( btype == 3 ) {
+        finalBlock = true;
       }
     };
     return this.finalOutput();
@@ -82093,6 +82100,9 @@ class Inflate  {
     let done = false;
     while (false == done) {
       const sym = litLenTable.decode(this.reader);
+      if ( this.reader.overrun > 0 ) {
+        return;
+      }
       if ( sym < 256 ) {
         this.pushByte(sym);
       }
@@ -108739,7 +108749,7 @@ class VirtualCompiler  {
     }
     let the_file = "";
     const valid_options = ["l", "Selected language, one of " + allowed_languages.join(", "), "d", "output directory, default directory is \"bin/\"", "o", "output file, default is the source name with the extension of the target", "classdoc", "write class documentation .md file", "operatordoc", "write operator documention into .md file", "apidoc", "write the API documentation artifacts into this subdirectory", "apiformat", "which API artifacts to write: json, markdown, report (default json,markdown)", "format", "Output formatting: \"ranger\" (the default) drops parentheses a target does not need and breaks a long method chain onto one line per call; \"none\" emits exactly what the writers emit", "width", "Line width the formatter aims at, when -format is not none. Defaults to the target ecosystems own: 80 on JavaScript, Dart and C++, 100 elsewhere", "csnamespace", "C# namespace for the generated types", "ktpackage", "Kotlin package for the generated types"];
-    const valid_flags = ["no-color", "Disable colored output", "deadcode", "Eliminate functions which are not called by any other functions", "dead4main", "Eliminate functions and classes which are unreachable from the main function", "forever", "Leave the main program into eternal loop (Go, Swift)", "allowti", "Allow type inference at target lang (creates slightly smaller code)", "plugins-only", "ignore built-in language output and use only plugins", "plugins", "(node compiler only) run specified npm plugins -plugins=\"plugin1,plugin2\"", "strict", "Strict mode. Do not allow automatic unwrapping of optionals outside of try blocks.", "apistrict", "An undocumented public declaration or parameter is an error, not a warning", "apipackage", "Write the packaging the target ecosystem expects: package.json for npm, .csproj and docfx.json for NuGet", "keep-examples", "Emit the functions named by `example` into the output. They are type checked either way; by default they are left out", "docstyle-none", "Do not write documentation comments into the generated code", "strict-ownership", "Print the inferred ownership of each function parameter (borrowed, moved, shared, owned, unknown)", "strict-strings", "Print every charAt/substring on a string whose subject is not an ASCII literal. A string index is the target own unit, so those are the sites that mean different things on different targets", "rust-shared-classes", "Emit Rc<RefCell<T>> for classes the sharing analysis marks as shared (Rust target; the default since the conformance gate closed — kept for compatibility)", "rust-value-classes", "Every class is a plain value struct on Rust (the pre-ownership object model); disables the shared-class Rc<RefCell<T>> emission", "inline-statics", "Expand trivial static forwarders (a single return of an expression over the parameters) at their call sites instead of emitting a call", "native-fast-alloc", "Rust/C++ targets: emit a thread-local size-class freelist allocator (never returns memory to the OS; single-process benchmark/tool builds)", "cpp-shared-classes", "C++ target: hold every class behind a std::shared_ptr, including records the sharing analysis proves are never aliased (the pre-value-class object model)", "cpp-single-thread", "C++ target: reference-count objects WITHOUT atomics (rg_ptr). Same aliasing as std::shared_ptr and no lock-prefixed increment per copy; a pointer copied across threads corrupts the count, so single-threaded builds only", "no-native-generics", "Write every generic class as one class per argument list (History_int) also on targets that have generics of their own", "generics-report", "Print, for each generic class, whether it is written as a generic class of the target", "typescript", "Writes JavaScript code with TypeScript annotations", "esm", "Writes JavaScript code with ESM module syntax", "npm", "Write the package.json to the output directory", "pubspec", "Write pubspec.yaml for a Dart / Flutter package (requires -name= -version= -description=)", "flutter", "When used with -pubspec, emit a Flutter-oriented pubspec.yaml", "nodecli", "Insert node.js command line header #!/usr/bin/env node to the beginning of the JavaScript file", "nodemodule", "Export the classes as Node.js CommonJS modules", "client", "the code is ment to be run in the client environment", "scalafiddle", "scalafiddle.io compatible output", "compiler", "recompile the compiler", "copysrc", "copy all the source codes into the target directory"];
+    const valid_flags = ["no-color", "Disable colored output", "deadcode", "Eliminate functions which are not called by any other functions", "dead4main", "Eliminate functions and classes which are unreachable from the main function", "forever", "Leave the main program into eternal loop (Go, Swift)", "allowti", "Allow type inference at target lang (creates slightly smaller code)", "plugins-only", "ignore built-in language output and use only plugins", "plugins", "(node compiler only) run specified npm plugins -plugins=\"plugin1,plugin2\"", "strict", "Strict mode. Do not allow automatic unwrapping of optionals outside of try blocks.", "apistrict", "An undocumented public declaration or parameter is an error, not a warning", "apipackage", "Write the packaging the target ecosystem expects: package.json for npm, .csproj and docfx.json for NuGet", "keep-examples", "Emit the functions named by `example` into the output. They are type checked either way; by default they are left out", "docstyle-none", "Do not write documentation comments into the generated code", "check", "Check only: parse, type check and run the analyses of the selected target, then stop. No code is generated and no file is written; the exit status is 1 when there are errors", "strict-ownership", "Print the inferred ownership of each function parameter (borrowed, moved, shared, owned, unknown)", "strict-strings", "Print every charAt/substring on a string whose subject is not an ASCII literal. A string index is the target own unit, so those are the sites that mean different things on different targets", "rust-shared-classes", "Emit Rc<RefCell<T>> for classes the sharing analysis marks as shared (Rust target; the default since the conformance gate closed — kept for compatibility)", "rust-value-classes", "Every class is a plain value struct on Rust (the pre-ownership object model); disables the shared-class Rc<RefCell<T>> emission", "inline-statics", "Expand trivial static forwarders (a single return of an expression over the parameters) at their call sites instead of emitting a call", "native-fast-alloc", "Rust/C++ targets: emit a thread-local size-class freelist allocator (never returns memory to the OS; single-process benchmark/tool builds)", "cpp-shared-classes", "C++ target: hold every class behind a std::shared_ptr, including records the sharing analysis proves are never aliased (the pre-value-class object model)", "cpp-single-thread", "C++ target: reference-count objects WITHOUT atomics (rg_ptr). Same aliasing as std::shared_ptr and no lock-prefixed increment per copy; a pointer copied across threads corrupts the count, so single-threaded builds only", "no-native-generics", "Write every generic class as one class per argument list (History_int) also on targets that have generics of their own", "generics-report", "Print, for each generic class, whether it is written as a generic class of the target", "typescript", "Writes JavaScript code with TypeScript annotations", "esm", "Writes JavaScript code with ESM module syntax", "npm", "Write the package.json to the output directory", "pubspec", "Write pubspec.yaml for a Dart / Flutter package (requires -name= -version= -description=)", "flutter", "When used with -pubspec, emit a Flutter-oriented pubspec.yaml", "nodecli", "Insert node.js command line header #!/usr/bin/env node to the beginning of the JavaScript file", "nodemodule", "Export the classes as Node.js CommonJS modules", "client", "the code is ment to be run in the client environment", "scalafiddle", "scalafiddle.io compatible output", "compiler", "recompile the compiler", "copysrc", "copy all the source codes into the target directory"];
     const parser_pragmas = ["@noinfix(true)", "disable operator infix parsing and automatic type definition checking "];
     if ( ( typeof(params.flags["compiler"] ) != "undefined" && Object.prototype.hasOwnProperty.call(params.flags, "compiler") ) ) {
       cli.printHeader();
@@ -109176,6 +109186,11 @@ class VirtualCompiler  {
     console.log(cli.divider());
     console.log("");
     if ( rustOriginal != "" && the_lang == "rust" ) {
+      if ( appCtx.hasCompilerFlag("check") ) {
+        console.log(cli.success("Check passed (Rust subset and move checks, nothing written)"));
+        res.ctx = appCtx;
+        return res;
+      }
       wr.raw(rustOriginal, false);
       res.target_dir = the_target_dir;
       res.fileSystem = fileSystem;
@@ -109273,6 +109288,19 @@ class VirtualCompiler  {
           }
           ownAnalyzer.settleRustNativeGenerics();
         }
+      }
+      if ( appCtx.hasCompilerFlag("check") ) {
+        VirtualCompiler.displayCompilerErrorsWithCLI(appCtx, cli);
+        if ( appCtx.compilerErrors.length > 0 ) {
+          cli.printFailure(appCtx.compilerErrors.length);
+          res.hasErrors = true;
+          res.errorMessage = "Errors during check";
+        } else {
+          console.log("");
+          console.log(cli.success(("Check passed (" + appCtx.targetLangName) + " analyses, nothing written)"));
+        }
+        res.ctx = appCtx;
+        return res;
       }
       cli.step(4, "Generating code");
       if ( appCtx.targetLangName == "llvm" ) {
