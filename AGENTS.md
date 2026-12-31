@@ -111,6 +111,11 @@ follow them exactly.
   `Prop.check(name gen cases seed (fn:boolean (v:PropValue) {…}))` and
   `Prop.report(r)`. A failure is shrunk to its smallest value; a seed gives
   the same report on every target (`tests/native/prop_demo.rgr`).
+- Model checking: `Import "prop/RgModel.rgr"`, then `Model.check(name
+  init maxStates deadlocks next invariant)`; `next` returns the steps
+  (`Model.step(name state)`) a state can take, states are `PropValue`s
+  (`PropValue.ofNums(3 ns)` for a tuple). The report is the shortest trace
+  to a failure (`tests/native/model_demo.rgr`).
 - `npm run selfhost:check:<target>` compiles the compiler for a target and
   runs that target's compiler or syntax check over it (`cpp`, `go`, `java`,
   `python`, `rust`, `llvm`, …).

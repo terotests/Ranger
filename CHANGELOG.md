@@ -24,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tuple2`, `tuple3`) and shrinks a failing value to the smallest one that
   still fails. Its own seeded RNG gives the same cases and report on es6,
   Python, Go, C++ and Rust (`tests/prop-targets.test.ts`).
+- **`lib/prop/RgModel.rgr`: model checking of state machines.**
+  `Model.check(name init maxStates deadlocks next invariant)` walks every
+  reachable state breadth first and reports the shortest sequence of steps
+  to a state that breaks the invariant (or, with `deadlocks`, has no step).
+  `tests/native/model_demo.rgr`: Die Hard jugs, a look-then-take lock,
+  Peterson's lock (holds) and two locks taken in opposite order; same
+  report on all five targets.
 
 - **`-check`: check without writing.** The compiler parses, type checks and
   runs the analyses of the selected target (`-l=`), reports the errors and

@@ -59,6 +59,16 @@ class PropValue {
     return v
   }
 
+  ; a tuple (kind 3) or list (kind 1) of numbers: `PropValue.ofNums(3 ([] _:int ( a b )))`
+  sfn ofNums:PropValue (kind:int ns:[int]) {
+    def v:PropValue (new PropValue)
+    v.kind = kind
+    for ns x:int i {
+      push v.items (PropValue.ofNum(x))
+    }
+    return v
+  }
+
   ; the numbers of a list of numbers
   fn nums:[int] () {
     def out:[int]
