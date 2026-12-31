@@ -515,6 +515,10 @@ extension RangerRustClassWriter {
           ; Check if we need to handle borrow type conversion
           def source_is_reference:boolean false
           def target_expects_owned:boolean true  ; Default to expecting owned
+          ; a parameter the callee mutates is `&mut T` in its signature (the
+          ; class writer's needsMutRef), so the argument takes `&mut`: a
+          ; plain `&` here did not compile for a struct the callee changes
+          def target_mut:boolean false
           
           ; Check if source argument is a reference parameter
           if (arg.value_type == RangerNodeType.VRef) {
@@ -535,6 +539,10 @@ extension RangerRustClassWriter {
               if (targetParam.rust_borrow_type > 0) {
                 target_expects_owned = false
               }
+              if (targetParam.needs_cpp_reference || (targetParam.rust_borrow_type == 2)) {
+                target_expects_owned = false
+                target_mut = true
+              }
             }
           } {
             ; If node.fnDesc is not available, try to look up the method from obj's type
@@ -554,6 +562,10 @@ extension RangerRustClassWriter {
                       if (targetParam2.rust_borrow_type > 0) {
                         target_expects_owned = false
                       }
+                      if (targetParam2.needs_cpp_reference || (targetParam2.rust_borrow_type == 2)) {
+                        target_expects_owned = false
+                        target_mut = true
+                      }
                     }
                   }
                 }
@@ -565,11 +577,19 @@ extension RangerRustClassWriter {
           ; already a reference (a borrowed param passed through); a string
           ; literal passes bare (the parameter is &str)
           def borrowedLitDone:boolean false
-          if (target_expects_owned == false) {
-            borrowedLitDone = (this.rustTryBareStrLitArg(arg ctx wr))
-            if (borrowedLitDone == false) {
-              if ((this.rustArgIsAlreadyRef(arg)) == false) {
-                wr.out("&" false)
+          if target_mut {
+            this.rustWriteMutArgPrefix(arg wr)
+            rust_writing_mut_arg = (this.rustArgIsPlainMutPath(arg))
+            this.WalkNode(arg ctx wr)
+            rust_writing_mut_arg = false
+            borrowedLitDone = true
+          } {
+            if (target_expects_owned == false) {
+              borrowedLitDone = (this.rustTryBareStrLitArg(arg ctx wr))
+              if (borrowedLitDone == false) {
+                if ((this.rustArgIsAlreadyRef(arg)) == false) {
+                  wr.out("&" false)
+                }
               }
             }
           }

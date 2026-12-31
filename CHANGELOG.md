@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   body edit checks in 2.0 s against 5.8 s.
 - **`npm run test:changed`** runs only the vitest files a change can reach
   (`scripts/test-changed.mjs`).
+- **`lib/prop/RgProp.rgr`: property tests with shrinking.** `Prop.check`
+  runs a property over generated values (`PropGen.ints`, `listOf`, `text`,
+  `tuple2`, `tuple3`) and shrinks a failing value to the smallest one that
+  still fails. Its own seeded RNG gives the same cases and report on es6,
+  Python, Go, C++ and Rust (`tests/prop-targets.test.ts`).
 
 - **`-check`: check without writing.** The compiler parses, type checks and
   runs the analyses of the selected target (`-l=`), reports the errors and
@@ -28,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   build, `compiler/Compiler.rgr` in 5.8 s against 7.2 s.
 
 ### Fixed
+
+- **Rust: an object handed to a parameter the callee mutates takes `&mut`.**
+  The callee's signature said `c: &mut Ctr`, but a method call wrote `&c` and
+  the local stayed `let c`, so rustc refused both (E0308, E0596).
 
 - **Rust front-end: a loop left by two labelled exits checks both.** Only
   the last `break 'outer` / `continue 'outer` flag of a loop was tested after

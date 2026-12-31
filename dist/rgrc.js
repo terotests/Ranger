@@ -40943,6 +40943,29 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
             }
           }
         }
+        if ( item.children.length >= 4 ) {
+          const nmCArgs = item.children[3];
+          const nmCFd = item.fnDesc;
+          // Loop start
+          for ( let nmCAi = 0; nmCAi < nmCArgs.children.length; nmCAi++) {
+            var nmCA = nmCArgs.children[nmCAi];
+            if ( nmCA.ns.length == 1 ) {
+              if ( this.rustNmIsName(nmCA.ns[0], srcName, cName) ) {
+                if ( (nmCFd == null) ) {
+                  nmNeeds = true;
+                } else {
+                  const nmCFdD = nmCFd;
+                  if ( nmCFdD.params.length > nmCAi ) {
+                    const nmCP = nmCFdD.params[nmCAi];
+                    if ( nmCP.rust_borrow_type == 2 || nmCP.needs_cpp_reference ) {
+                      nmNeeds = true;
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
       if ( item.hasFnCall ) {
         if ( item.children.length > 1 ) {
@@ -40963,7 +40986,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                   const nmFdD = nmFd;
                   if ( nmFdD.params.length > nmAi ) {
                     const nmP = nmFdD.params[nmAi];
-                    if ( nmP.rust_borrow_type == 2 ) {
+                    if ( nmP.rust_borrow_type == 2 || nmP.needs_cpp_reference ) {
                       nmNeeds = true;
                     }
                   } else {
@@ -43883,6 +43906,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
         } else {
           let source_is_reference = false;
           let target_expects_owned = true;
+          let target_mut = false;
           if ( arg_1.value_type == 11 ) {
             if ( arg_1.hasParamDesc ) {
               const srcParam = arg_1.paramDesc;
@@ -43897,6 +43921,10 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
               const targetParam = cfn.params[i_1];
               if ( targetParam.rust_borrow_type > 0 ) {
                 target_expects_owned = false;
+              }
+              if ( targetParam.needs_cpp_reference || targetParam.rust_borrow_type == 2 ) {
+                target_expects_owned = false;
+                target_mut = true;
               }
             }
           } else {
@@ -43916,6 +43944,10 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                       if ( targetParam2.rust_borrow_type > 0 ) {
                         target_expects_owned = false;
                       }
+                      if ( targetParam2.needs_cpp_reference || targetParam2.rust_borrow_type == 2 ) {
+                        target_expects_owned = false;
+                        target_mut = true;
+                      }
                     }
                   }
                 }
@@ -43923,11 +43955,19 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
             }
           }
           let borrowedLitDone = false;
-          if ( target_expects_owned == false ) {
-            borrowedLitDone = this.rustTryBareStrLitArg(arg_1, ctx, wr);
-            if ( borrowedLitDone == false ) {
-              if ( this.rustArgIsAlreadyRef(arg_1) == false ) {
-                wr.out("&", false);
+          if ( target_mut ) {
+            this.rustWriteMutArgPrefix(arg_1, wr);
+            this.rust_writing_mut_arg = this.rustArgIsPlainMutPath(arg_1);
+            this.WalkNode(arg_1, ctx, wr);
+            this.rust_writing_mut_arg = false;
+            borrowedLitDone = true;
+          } else {
+            if ( target_expects_owned == false ) {
+              borrowedLitDone = this.rustTryBareStrLitArg(arg_1, ctx, wr);
+              if ( borrowedLitDone == false ) {
+                if ( this.rustArgIsAlreadyRef(arg_1) == false ) {
+                  wr.out("&", false);
+                }
               }
             }
           }

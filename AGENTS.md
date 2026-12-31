@@ -107,6 +107,10 @@ follow them exactly.
   suite. `--dry` prints the choice, `--base=<ref>` compares with another
   ref. It warns when a changed `compiler/*.rgr` is newer than
   `dist/rgrc.js`. Run the whole `npm test` before merging.
+- Property tests: `Import "prop/RgProp.rgr"`, then
+  `Prop.check(name gen cases seed (fn:boolean (v:PropValue) {…}))` and
+  `Prop.report(r)`. A failure is shrunk to its smallest value; a seed gives
+  the same report on every target (`tests/native/prop_demo.rgr`).
 - `npm run selfhost:check:<target>` compiles the compiler for a target and
   runs that target's compiler or syntax check over it (`cpp`, `go`, `java`,
   `python`, `rust`, `llvm`, …).
