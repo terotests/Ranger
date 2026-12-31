@@ -95,6 +95,14 @@ follow them exactly.
   `ranger::native!(rust: expr, es6: "code {x}")`, `ranger::tree! { … }` and
   `#[ranger::serialize]` (`to_json` / `from_json`, JSON in
   `lib/rust/RsJson.rgr` and the prelude crate's `json.rs`, kept alike).
+- `npm run test:changed` runs only the vitest files a change can reach
+  (the branch's diff from `origin/master` plus uncommitted files): a changed
+  test file, the tests that name a changed fixture or script, the tests of a
+  target whose writer changed (`RangerRustClassWriter.rgr` → the files that
+  compile `-l=rust`). Any other compiler or `lib/` change runs the whole
+  suite. `--dry` prints the choice, `--base=<ref>` compares with another
+  ref. It warns when a changed `compiler/*.rgr` is newer than
+  `dist/rgrc.js`. Run the whole `npm test` before merging.
 - `npm run selfhost:check:<target>` compiles the compiler for a target and
   runs that target's compiler or syntax check over it (`cpp`, `go`, `java`,
   `python`, `rust`, `llvm`, …).
