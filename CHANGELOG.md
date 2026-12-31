@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`-check -incremental`: leave out the bodies of unchanged files.** A
+  cache in the output directory (`.<name>.check`) keeps each source file's
+  hash, the hash of its text without function bodies, and whether the last
+  check found an error in it. While no declaration, file, flag or target
+  changed, the bodies of unchanged clean files are not walked
+  (`compiler/check/CheckCache.rgr`). Generic instances are always walked;
+  C++, Rust, Swift and Go walk everything. `compiler/Compiler.rgr` after a
+  body edit checks in 2.0 s against 5.8 s.
+- **`npm run test:changed`** runs only the vitest files a change can reach
+  (`scripts/test-changed.mjs`).
+
 - **`-check`: check without writing.** The compiler parses, type checks and
   runs the analyses of the selected target (`-l=`), reports the errors and
   stops before any writer runs; no file is written and the exit status is 1

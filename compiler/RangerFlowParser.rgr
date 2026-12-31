@@ -3124,6 +3124,22 @@ class RangerFlowParser {
   
 
   fn walkFunctionBody (m@(lives):RangerAppFunctionDesc fnBody:CodeNode ctx:RangerAppWriterContext subCtx:RangerAppWriterContext wr:CodeWriter) {
+    ; -check -incremental: an unchanged, clean file's bodies are left out
+    ; (CheckCache). A generic instance's bodies are walked: the arguments
+    ; that made it can come from a changed file.
+    def checkRoot:RangerAppWriterContext (ctx.getRoot())
+    if (checkRoot.checkSkipping && (!null? fnBody.code)) {
+      if (has checkRoot.checkSkipFiles (fnBody.getFilename())) {
+        def ownerCl@(optional):RangerAppClassDesc (subCtx.getCurrentClass())
+        def isInstance:boolean false
+        if (!null? ownerCl) {
+          isInstance = ownerCl.is_generic_instance
+        }
+        if (false == isInstance) {
+          return
+        }
+      }
+    }
     def prev_fnc subCtx.function_level_context
     def prev_isfn subCtx.is_function 
     subCtx.function_level_context = true

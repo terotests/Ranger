@@ -38,6 +38,7 @@ rgrc program.rgr -l=go -d=./bin -o=program.go
 | `-sourcemap` | Write a source map with the JavaScript or the TypeScript output. |
 | `-strict` | Do not read an optional value automatically outside of a `try` block. |
 | `-check` | Parse, type check and run the selected target's analyses, then stop: no code is generated and no file is written. The exit status is 1 when there are errors. |
+| `-incremental` | With `-check`: keep a cache in the output directory (`.<name>.check`) and leave out the function bodies of files that did not change and had no errors, as long as no file's declarations changed. A changed declaration, file list, flag or target walks everything. C++, Rust, Swift and Go always walk everything. |
 | `-strict-ownership` | Print the inferred ownership of each function parameter and the per-class sharing verdict. See [Ownership and lifetime](/Ranger/docs/language/ownership/). |
 | `-rust-value-classes` | Rust only: emit every class as a plain value `struct`. By default a class the compiler proves shared becomes `Rc<RefCell<T>>` so that objects share on Rust the way they do on every other target; this flag restores the old all-value model. See [Memory management](/Ranger/docs/targets/memory/). |
 | `-operatordoc=<file>` | Write the operator table into a Markdown file. |

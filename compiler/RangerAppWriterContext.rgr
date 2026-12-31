@@ -235,6 +235,10 @@ class RangerAppWriterContext {
   def contextFlags@(lazy):[string:boolean]
   def settings@(lazy):[string:string]
   def compilerFlags@(lazy):[string:boolean]
+  ; -check -incremental (compiler/check/CheckCache.rgr): the files whose
+  ; function bodies the flow pass leaves out this run (root context only)
+  def checkSkipFiles@(lazy):[string:boolean]
+  def checkSkipping:boolean false
   def compilerSettings@(lazy):[string:string]
   def parserErrors@(lazy):[RangerCompilerMessage]
   def compilerErrors@(lazy):[RangerCompilerMessage]
