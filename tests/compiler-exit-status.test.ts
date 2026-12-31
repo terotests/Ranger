@@ -118,3 +118,48 @@ describe("set_exit_code", () => {
     });
   }
 });
+
+// -check runs the analyses and stops before any writer: nothing is written,
+// and the status says whether there were errors.
+describe("rgrc -check", () => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "rgrc-check-"));
+
+  it("passes a good program and writes nothing", () => {
+    const res = compile([
+      "-es6",
+      "./tests/fixtures/hello.rgr",
+      `-d=${outDir}`,
+      "-o=check_hello.js",
+      "-check",
+    ]);
+
+    expect(res.status, `compiler output:\n${res.output}`).toBe(0);
+    expect(res.output).toContain("Check passed");
+    expect(fs.existsSync(path.join(outDir, "check_hello.js"))).toBe(false);
+  });
+
+  it("fails a program with errors and writes nothing", () => {
+    const res = compile([
+      "-es6",
+      "./tests/cli/test_error.rgr",
+      `-d=${outDir}`,
+      "-o=check_error.js",
+      "-check",
+    ]);
+
+    expect(res.output).toContain("Undefined variable");
+    expect(res.status, `compiler output:\n${res.output}`).not.toBe(0);
+    expect(fs.existsSync(path.join(outDir, "check_error.js"))).toBe(false);
+  });
+
+  it("checks a strict .rs module for Rust without copying it out", () => {
+    const src = path.join(outDir, "lib.rs");
+    fs.writeFileSync(src, "pub fn add(a: i64, b: i64) -> i64 {\n    a + b\n}\n");
+    for (const lang of ["-l=rust", "-es6"]) {
+      const res = compile([lang, src, `-d=${outDir}`, "-o=check_lib.out", "-check"]);
+      expect(res.status, `compiler output:\n${res.output}`).toBe(0);
+      expect(res.output).toContain("Check passed");
+    }
+    expect(fs.existsSync(path.join(outDir, "check_lib.out"))).toBe(false);
+  });
+});
