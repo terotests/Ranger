@@ -6,6 +6,15 @@
 
 extension RangerRustClassWriter {
 
+  ; The name a method is declared with: the one its calls use, which the
+  ; reserved words may have changed (`func` is `_func`).
+  fn rustFnDeclName:string (fd:RangerAppFunctionDesc) {
+    if ((strlen fd.compiledName) > 0) {
+      return (this.adjustType(fd.compiledName))
+    }
+    return (this.adjustType(fd.name))
+  }
+
   fn rustMethodInTraitIface:boolean (cl:RangerAppClassDesc name:string ctx:RangerAppWriterContext) {
     if cl.is_extended_by_children {
       return true
@@ -1208,7 +1217,8 @@ extension RangerRustClassWriter {
     if (wrote == false) {
       wr.out("()" false)
     }
-    wr.out(".clone();" true)
+    this.rustOutClone(wr)
+    wr.out(";" true)
     rust_last_recv_tmp = hoistName
     return true
   }
@@ -1672,7 +1682,7 @@ extension RangerRustClassWriter {
           for htc.defined_variants htVar:string htvi {
             def htVs:RangerAppMethodVariants (get htc.method_variants htVar)
             for htVs.variants htv:RangerAppFunctionDesc htvj {
-              header.out(("fn " + (this.adjustType(htv.name)) + "(") false)
+              header.out(("fn " + (this.rustFnDeclName(htv)) + "(") false)
               this.writeRustReceiver((has htc.rust_trait_mut htv.name) header)
               rust_in_trait_decl = true
               this.writeArgsDef(htv ctx header)
@@ -2347,7 +2357,7 @@ extension RangerRustClassWriter {
             wr.out("))" false)
           }
           if (fldRcState == 1) {
-            wr.out(".clone()" false)
+            this.rustOutClone(wr)
           }
           if pvar.rust_interior_cell {
             if (this.rustCellIsCopy(pvar)) {
@@ -2472,7 +2482,7 @@ extension RangerRustClassWriter {
       ; the one place a method name reached the output raw. Every CALL site
       ; goes through adjustType, so once that renames, a definition that does
       ; not is a method the calls cannot find.
-      wr.out((("pub fn " + (this.adjustType(variant.name))) + "(") false)
+      wr.out((("pub fn " + (this.rustFnDeclName(variant))) + "(") false)
       this.writeArgsDef(variant ctx wr)
       this.writeRustFnClose(variant ctx wr)
       wr.out(" {" true)
@@ -2525,7 +2535,7 @@ extension RangerRustClassWriter {
         ; call sites that do NOT ask; the repair belongs there.
         variant.rust_can_be_static = (method_uses_this == false)
         
-        wr.out(((((this.rustPubPrefix(ctx)) + "fn ") + (this.adjustType(variant.name))) + "(") false)
+        wr.out(((((this.rustPubPrefix(ctx)) + "fn ") + (this.rustFnDeclName(variant))) + "(") false)
         if method_uses_this {
           ; For trait parent classes (is_extended_by_children), use &self for trait methods
           ; because mutation happens through RefCell when called via the trait
@@ -2680,7 +2690,7 @@ extension RangerRustClassWriter {
               }
               variant.rust_can_be_static = (method_uses_this == false)
               
-              wr.out(((((this.rustPubPrefix(ctx)) + "fn ") + (this.adjustType(variant.name))) + "(") false)
+              wr.out(((((this.rustPubPrefix(ctx)) + "fn ") + (this.rustFnDeclName(variant))) + "(") false)
               if method_uses_this {
                 ; A trait parent used to force `&mut self` here whatever the
                 ; body does. The family answer is on the descriptor now, and
@@ -2824,7 +2834,7 @@ extension RangerRustClassWriter {
           ; the inherent method uses: a bare writeTypeDef here gave the trait
           ; `changer : CodeNode` where the method it forwards to takes
           ; `Rc<RefCell<CodeNode>>`, and every forwarding body was an E0308.
-          wr.out(("fn " + (this.adjustType(variant.name)) + "(") false)
+          wr.out(("fn " + (this.rustFnDeclName(variant)) + "(") false)
           this.rustFillTraitMutations(cl ctx)
           this.writeRustReceiver(((has cl.rust_trait_mut variant.name) && (rust_trait_self_is_handle == false)) wr)
           rust_in_trait_decl = true
@@ -2849,7 +2859,7 @@ extension RangerRustClassWriter {
         def mVs:RangerAppMethodVariants (get cl.method_variants fnVar)
         for mVs.variants variant:RangerAppFunctionDesc i {
           ; …and the impl matches the declaration
-          wr.out(("fn " + (this.adjustType(variant.name)) + "(") false)
+          wr.out(("fn " + (this.rustFnDeclName(variant)) + "(") false)
           this.writeRustReceiver(((has cl.rust_trait_mut variant.name) && (rust_trait_self_is_handle == false)) wr)
           this.writeArgsDef(variant ctx wr)
           this.writeRustFnClose(variant ctx wr)
@@ -2859,10 +2869,10 @@ extension RangerRustClassWriter {
           ; …but in a re-entrant family every method takes the handle, and the
           ; handle is `self`
           if (variant.rust_can_be_static && (rust_trait_self_is_handle == false)) {
-            wr.out(((cl.name + "::" + (this.adjustType(variant.name))) + "(") false)
+            wr.out(((cl.name + "::" + (this.rustFnDeclName(variant))) + "(") false)
             this.writeTraitForwardArgs(variant ctx wr false)
           } {
-            wr.out(((cl.name + "::" + (this.adjustType(variant.name))) + "(self") false)
+            wr.out(((cl.name + "::" + (this.rustFnDeclName(variant))) + "(self") false)
             this.writeTraitForwardArgs(variant ctx wr true)
           }
           wr.out(")" true)
@@ -2907,7 +2917,7 @@ extension RangerRustClassWriter {
               def mVs:RangerAppMethodVariants (get pc.method_variants fnVar)
               for mVs.variants variant:RangerAppFunctionDesc i {
                 ; …and so does a subclass implementing the parent's trait
-                wr.out(("fn " + (this.adjustType(variant.name)) + "(") false)
+                wr.out(("fn " + (this.rustFnDeclName(variant)) + "(") false)
                 this.rustFillTraitMutations(pc ctx)
                 this.writeRustReceiver(((has pc.rust_trait_mut variant.name) && (rust_trait_self_is_handle == false)) wr)
                 this.writeArgsDef(variant ctx wr)
@@ -2936,10 +2946,10 @@ extension RangerRustClassWriter {
                 }
                 ; Generate the call
                 if (isStatic && (rust_trait_self_is_handle == false)) {
-                  wr.out(((cl.name + "::" + (this.adjustType(variant.name))) + "(") false)
+                  wr.out(((cl.name + "::" + (this.rustFnDeclName(variant))) + "(") false)
                   this.writeTraitForwardArgs(variant ctx wr false)
                 } {
-                  wr.out(((cl.name + "::" + (this.adjustType(variant.name))) + "(self") false)
+                  wr.out(((cl.name + "::" + (this.rustFnDeclName(variant))) + "(self") false)
                   this.writeTraitForwardArgs(variant ctx wr true)
                 }
                 wr.out(")" true)

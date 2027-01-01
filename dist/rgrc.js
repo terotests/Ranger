@@ -3412,6 +3412,7 @@ class RangerAppParamDesc  {
     this.go_slice_ptr = false;
     this.rust_static_str = false;
     this.rust_interior_cell = false;
+    this.rust_owned_local = false;
     this.rust_assigned_to_weak = false;
     this.rust_needs_rc_wrap = false;
     this.rust_assigned_to_field = false;
@@ -10627,6 +10628,21 @@ class CodeWriter  {
       this.lineNumber = this.lineNumber + 1;
       this.columnNumber = 0;
     }
+  };
+  endsWithText (tail) {
+    const n = this.currentLine.length;
+    const tn = tail.length;
+    if ( n < tn ) {
+      return false;
+    }
+    return this.currentLine.substring(n - tn, n ) == tail;
+  };
+  textFrom (mark) {
+    const n = this.currentLine.length;
+    if ( n < mark ) {
+      return "";
+    }
+    return this.currentLine.substring(mark, n );
   };
   out (str, newLine) {
     const lines = str.split("\n");
@@ -36688,6 +36704,9 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
             placeRef = true;
           }
         }
+        if ( ((pnn.hasFlag("place") && node.children.length > 2) && (pnn.value_type == 6 || pnn.value_type == 7)) && pnn.hasFlag("optional") == false ) {
+          placeRef = true;
+        }
       }
       let cppBorrow = false;
       if ( ((((typeof(p.nameNode) !== "undefined" && p.nameNode != null ) ) && node.children.length > 2) && p.set_cnt == 0) && p.is_class_variable == false ) {
@@ -37069,6 +37088,24 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
     wr.indent(-1);
     wr.out("}", true);
   };
+  cppWriteLiteralCompare (cmd, exprN, litN, ctx, wr) {
+    const svLen = litN.string_value.length;
+    let svI = 0;
+    while (svI < svLen) {
+      if ( litN.string_value.charCodeAt(svI ) > 126 ) {
+        return false;
+      }
+      svI = svI + 1;
+    };
+    wr.out("(std::string_view(", false);
+    ctx.setInExpr();
+    this.WalkNode(exprN, ctx, wr);
+    ctx.unsetInExpr();
+    const svEsc = this.escapeCppTrigraphs(this.EncodeString(litN, ctx, wr));
+    wr.out(((") " + cmd) + " std::string_view(\"") + svEsc, false);
+    wr.out(("\", " + svLen) + "))", false);
+    return true;
+  };
   CustomOperator (node, ctx, wr) {
     const fc = node.getFirst();
     const cmd = fc.vref;
@@ -37114,27 +37151,7 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
           svLitN = lc;
           svExprN = cmpR;
         }
-        let svAscii = true;
-        const svLen = svLitN.string_value.length;
-        let svI = 0;
-        while (svI < svLen) {
-          if ( svLitN.string_value.charCodeAt(svI ) > 126 ) {
-            svAscii = false;
-          }
-          svI = svI + 1;
-        };
-        if ( svAscii ) {
-          wr.out("(std::string_view(", false);
-          ctx.setInExpr();
-          this.WalkNode(svExprN, ctx, wr);
-          ctx.unsetInExpr();
-          const svEsc = this.escapeCppTrigraphs(this.EncodeString(
-            svLitN,
-            ctx,
-            wr
-          ));
-          wr.out(((") " + cmd) + " std::string_view(\"") + svEsc, false);
-          wr.out(("\", " + svLen) + "))", false);
+        if ( this.cppWriteLiteralCompare(cmd, svExprN, svLitN, ctx, wr) ) {
           return;
         }
       }
@@ -37187,10 +37204,25 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
         } else {
           const caseValue = ch_1.getSecond();
           const caseBlock = ch_1.getThird();
+          let litCase = false;
+          if ( caseValue.value_type == 4 ) {
+            litCase = caseValue.expression == false;
+          }
           wr.out("if( ", false);
-          this.WalkNode(condition, ctx, wr);
-          wr.out(" == ", false);
-          this.WalkNode(caseValue, ctx, wr);
+          if ( litCase ) {
+            litCase = this.cppWriteLiteralCompare(
+              "==",
+              condition,
+              caseValue,
+              ctx,
+              wr
+            );
+          }
+          if ( litCase == false ) {
+            this.WalkNode(condition, ctx, wr);
+            wr.out(" == ", false);
+            this.WalkNode(caseValue, ctx, wr);
+          }
           wr.out(") {", true);
           wr.indent(1);
           if ( b_has_default ) {
@@ -37765,14 +37797,6 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
     }
     if ( arg.ownership_resolved == false ) {
       return false;
-    }
-    if ( arg.ownership_kind != 2 ) {
-      if ( (arg.ownership_kind == 3 || arg.ownership_kind == 4) == false ) {
-        return false;
-      }
-      if ( arg.escape_return_only == false ) {
-        return false;
-      }
     }
     if ( arg.set_cnt > 0 ) {
       return false;
@@ -39365,6 +39389,76 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
     }
     return false;
   };
+  rustOutClone (wr) {
+    if ( wr.endsWithText(".clone()") ) {
+      return;
+    }
+    wr.out(".clone()", false);
+  };
+  rustCallIsOwned (node, ctx) {
+    const v = this.rustUnwrapParens(node);
+    if ( v.hasNewOper ) {
+      return true;
+    }
+    if ( v.hasFnCall && ((typeof(v.fnDesc) !== "undefined" && v.fnDesc != null ) ) ) {
+      const fd = v.fnDesc;
+      if ( fd.is_lambda ) {
+        return false;
+      }
+      if ( (typeof(fd.container_class) !== "undefined" && fd.container_class != null )  ) {
+        const cc = fd.container_class;
+        return (cc.is_system || cc.is_trait) == false;
+      }
+    }
+    if ( v.children.length != 2 ) {
+      return false;
+    }
+    const fc = v.getFirst();
+    if ( fc.ns.length != 2 ) {
+      return false;
+    }
+    const owner = fc.ns[0];
+    if ( ctx.isVarDefined(owner) || ctx.isDefinedClass(owner) == false ) {
+      return false;
+    }
+    const ownerCl = ctx.findClass(owner);
+    if ( ownerCl.is_system || ownerCl.is_trait ) {
+      return false;
+    }
+    return ownerCl.hasStaticMethod(fc.ns[1]);
+  };
+  rustReturnIsOwned (node, text, ctx, wr) {
+    const v = this.rustUnwrapParens(node);
+    if ( this.rustStrRefRead(v) ) {
+      return false;
+    }
+    if ( (wr.endsWithText(".clone()") || wr.endsWithText(".to_string()")) || wr.endsWithText(".to_vec()") ) {
+      return true;
+    }
+    if ( text.trim() == "String::new()" ) {
+      return true;
+    }
+    if ( v.isFirstVref("+") ) {
+      return text.trim().indexOf("format!(") == 0;
+    }
+    if ( this.rustCallIsOwned(v, ctx) ) {
+      return true;
+    }
+    if ( v.value_type != 11 || v.hasParamDesc == false ) {
+      return false;
+    }
+    if ( v.ns.length != 1 ) {
+      return false;
+    }
+    const p = v.paramDesc;
+    if ( (p.rust_owned_local == false || p.is_captured) || ctx.inLambda() ) {
+      return false;
+    }
+    if ( p.is_class_variable || p.rust_static_str ) {
+      return false;
+    }
+    return true;
+  };
   rustStrRefRead (node) {
     if ( this.rustStaticStrRead(node) ) {
       return true;
@@ -39446,14 +39540,14 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
         if ( arg.hasParamDesc ) {
           const ap = arg.paramDesc;
           if ( this.rustFieldIsCopyScalar(ap, ctx) == false ) {
-            wr.out(".clone()", false);
+            this.rustOutClone(wr);
             lcCloned = true;
           }
         }
       }
       if ( lcCloned == false ) {
         if ( this.rustValueIsBorrowedHandle(arg, ctx) ) {
-          wr.out(".clone()", false);
+          this.rustOutClone(wr);
         }
       }
     }
@@ -41233,7 +41327,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
         this.WalkNode(fVal, ctx, wr);
         ctx.unsetInExpr();
         if ( needsCopy ) {
-          wr.out(".clone()", false);
+          this.rustOutClone(wr);
         }
         wr.out(",", true);
       }
@@ -41376,6 +41470,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
       } else {
         wr.out((("let " + unused_pfx) + this.adjustType(p.compiledName)) + ": ", false);
       }
+      p.rust_owned_local = true;
       const nameN = p.nameNode;
       let rhs_is_optional_field = false;
       if ( node.children.length > 2 ) {
@@ -41517,7 +41612,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
             if ( (typeof(tiCls) !== "undefined" && tiCls != null )  ) {
               const tiC = tiCls;
               if ( this.rustClassIsShared(tiC.name, ctx) ) {
-                wr.out(".clone()", false);
+                this.rustOutClone(wr);
               }
             }
           }
@@ -41527,7 +41622,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                 if ( thisInit.hasParamDesc ) {
                   const biP = thisInit.paramDesc;
                   if ( biP.rust_borrow_type == 1 && biP.rust_needs_rc_wrap ) {
-                    wr.out(".clone()", false);
+                    this.rustOutClone(wr);
                   }
                 }
               }
@@ -41542,7 +41637,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
             }
           }
           if ( init_rc_state == 1 ) {
-            wr.out(".clone()", false);
+            this.rustOutClone(wr);
           }
         }
         if ( (local_needs_rc_wrap && eff_optional) && optInitPassthrough == false ) {
@@ -41553,11 +41648,11 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
         }
         if ( optInitPassthrough ) {
           if ( value_1.value_type == 11 ) {
-            wr.out(".clone()", false);
+            this.rustOutClone(wr);
           }
         }
         if ( keepOptLocal && value_1.value_type == 11 ) {
-          wr.out(".clone()", false);
+          this.rustOutClone(wr);
         }
         if ( (rhs_is_optional_field && (local_needs_rc_wrap && eff_optional) == false) && keepOptLocal == false ) {
           let v_type_1 = nameN.value_type;
@@ -41702,7 +41797,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
               if ( this.rustSliceRefRead(value_1) ) {
                 wr.out(".to_vec()", false);
               } else {
-                wr.out(".clone()", false);
+                this.rustOutClone(wr);
               }
             }
           }
@@ -41896,14 +41991,14 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
           if ( this.rustStrRefRead(item) ) {
             wr.out(".to_string()", false);
           } else {
-            wr.out(".clone()", false);
+            this.rustOutClone(wr);
           }
           alCloned = true;
         }
       }
       if ( alCloned == false ) {
         if ( this.rustValueIsBorrowedHandle(item, ctx) ) {
-          wr.out(".clone()", false);
+          this.rustOutClone(wr);
         }
       }
     }));
@@ -43766,7 +43861,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
             this.WalkNode(arg, ctx, wr);
             ctx.unsetInExpr();
             if ( arg.value_type == 11 && arg.ns.length > 1 ) {
-              wr.out(".clone()", false);
+              this.rustOutClone(wr);
             }
             wr.out(";", true);
             arg.rust_use_tmpvar = tmpVarName;
@@ -43822,11 +43917,11 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                   ctx.setInExpr();
                   this.WalkNode(obj, ctx, wr);
                   ctx.unsetInExpr();
-                  wr.out(".clone()", false);
+                  this.rustOutClone(wr);
                   wr.out(((("; let " + exprSelfRcTmp) + "_r = ") + "") + "", false);
                 }
               }
-              wr.out((stC.name + "::") + this.adjustType(method.vref), false);
+              wr.out((stC.name + "::") + this.adjustType(ctx.transformMemberWord(method.vref)), false);
               hc_static = true;
             }
           }
@@ -43877,7 +43972,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
               ctx.setInExpr();
               this.WalkNode(obj, ctx, wr);
               ctx.unsetInExpr();
-              wr.out(".clone()", false);
+              this.rustOutClone(wr);
               wr.out(((("; let " + exprSelfRcTmp) + "_r = (") + exprSelfRcTmp) + "", false);
             } else {
               ctx.setInExpr();
@@ -44091,14 +44186,14 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
             if ( this.rustStrRefRead(arg_1) ) {
               wr.out(".to_string()", false);
             } else {
-              wr.out(".clone()", false);
+              this.rustOutClone(wr);
             }
           } else {
             if ( target_expects_owned && this.rustBareArgNeedsClone(arg_1, ctx) ) {
               if ( this.rustStrRefRead(arg_1) ) {
                 wr.out(".to_string()", false);
               } else {
-                wr.out(".clone()", false);
+                this.rustOutClone(wr);
               }
             }
           }
@@ -44586,7 +44681,8 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                   wr.out(";", true);
                 }
               } else {
-                wr.out(".clone();", true);
+                this.rustOutClone(wr);
+                wr.out(";", true);
               }
             }
             if ( needsMutDecl && argNode.expression == false ) {
@@ -44636,7 +44732,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
               containerClass,
               fc,
               ctx
-            ) + "::") + this.adjustType(methodName_1), false);
+            ) + "::") + this.adjustType(ctx.transformMemberWord(methodName_1)), false);
           } else {
             this.rust_call_receiver_mut = this.rustReceiverMutFor(
               node,
@@ -44773,7 +44869,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                     if ( this.rustSliceRefRead(nVal) ) {
                       wr.out(".to_vec()", false);
                     } else {
-                      wr.out(".clone()", false);
+                      this.rustOutClone(wr);
                     }
                   }
                 } else {
@@ -44802,7 +44898,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                         if ( this.rustStrRefRead(nVal) ) {
                           wr.out(".to_string()", false);
                         } else {
-                          wr.out(".clone()", false);
+                          this.rustOutClone(wr);
                         }
                       }
                     }
@@ -44981,7 +45077,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                       if ( this.rustSliceRefRead(nVal_1) ) {
                         wr.out(".to_vec()", false);
                       } else {
-                        wr.out(".clone()", false);
+                        this.rustOutClone(wr);
                       }
                     }
                   }
@@ -45032,7 +45128,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
             containerClass_1,
             fc,
             ctx
-          ) + "::") + this.adjustType(methodName_2), false);
+          ) + "::") + this.adjustType(ctx.transformMemberWord(methodName_2)), false);
           wr.out("(", false);
           const selfCallSelfRc = this.writeSelfRcReceiverArg(node, fc, ctx, wr);
           const callFn_1 = node.fnDesc;
@@ -45149,7 +45245,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                       if ( this.rustSliceRefRead(nVal_2) ) {
                         wr.out(".to_vec()", false);
                       } else {
-                        wr.out(".clone()", false);
+                        this.rustOutClone(wr);
                       }
                     }
                   }
@@ -45203,7 +45299,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
             containerClass2,
             fc,
             ctx
-          ) + "::") + this.adjustType(methodName2), false);
+          ) + "::") + this.adjustType(ctx.transformMemberWord(methodName2)), false);
           wr.out("(", false);
           const staticSelfRc = this.writeSelfRcReceiverArg(node, fc, ctx, wr);
           const callFn_2 = node.fnDesc;
@@ -45323,7 +45419,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                       if ( this.rustSliceRefRead(nVal_3) ) {
                         wr.out(".to_vec()", false);
                       } else {
-                        wr.out(".clone()", false);
+                        this.rustOutClone(wr);
                       }
                     }
                   }
@@ -45508,7 +45604,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
               }
               if ( is_self_call && this.containsSelfReference(nVal_4) ) {
                 if ( this.rustStaticStrRead(nVal_4) == false ) {
-                  wr.out(".clone()", false);
+                  this.rustOutClone(wr);
                 }
               }
             }
@@ -45528,7 +45624,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
               this.WalkNode(nVal_4, ctx, wr);
               wr.suppress_expr_parens = false;
               ctx.unsetInExpr();
-              wr.out(".clone()", false);
+              this.rustOutClone(wr);
             } else {
               if ( nVal_4.vref == "this" ) {
                 if ( arg_is_trait_type == false ) {
@@ -45634,7 +45730,9 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                   needs_clone_3 = true;
                 }
                 if ( value_already_rc_wrapped ) {
-                  wr.out(".clone()", false);
+                  if ( this.rustCallIsOwned(nVal_4, ctx) == false ) {
+                    this.rustOutClone(wr);
+                  }
                 } else {
                   if ( needs_clone_3 ) {
                     if ( this.rustArgIsNameRead(nVal_4) ) {
@@ -45644,7 +45742,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                         if ( this.rustSliceRefRead(nVal_4) ) {
                           wr.out(".to_vec()", false);
                         } else {
-                          wr.out(".clone()", false);
+                          this.rustOutClone(wr);
                         }
                       }
                     }
@@ -45736,7 +45834,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                 if ( this.rustSliceRefRead(n) ) {
                   wr.out(".to_vec()", false);
                 } else {
-                  wr.out(".clone()", false);
+                  this.rustOutClone(wr);
                 }
               }
             }
@@ -45792,7 +45890,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
     } else {
       wr.out(this.adjustType(hrD.name), false);
     }
-    wr.out(".clone()", false);
+    this.rustOutClone(wr);
     if ( hrD.is_optional ) {
       wr.out(".unwrap()", false);
     }
@@ -45899,7 +45997,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
             if ( this.rustStrRefRead(cReal) ) {
               wr.out(".to_string()", false);
             } else {
-              wr.out(".clone()", false);
+              this.rustOutClone(wr);
             }
           }
           wr.out(";", true);
@@ -46013,7 +46111,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
               wr.out(".to_string()", false);
             } else {
               if ( this.rustArgIsNameRead(rA) ) {
-                wr.out(".clone()", false);
+                this.rustOutClone(wr);
               }
             }
             wr.out(";", true);
@@ -46900,7 +46998,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
             wr.out(".to_string()", false);
           } else {
             if ( this.rustArgIsNameRead(bosReal) ) {
-              wr.out(".clone()", false);
+              this.rustOutClone(wr);
             }
           }
           wr.out(";", true);
@@ -47202,7 +47300,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
         if ( this.rustCellIsCopy(cellLP) ) {
         } else {
           if ( this.rustCellIsString(cellLP) == false ) {
-            wr.out(".clone()", false);
+            this.rustOutClone(wr);
           }
         }
         wr.out("; ", false);
@@ -47700,7 +47798,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
             if ( rhs_str_ref ) {
               wr.out(".to_string()", false);
             } else {
-              wr.out(".clone()", false);
+              this.rustOutClone(wr);
             }
           }
           if ( preevalRcWrap ) {
@@ -47782,7 +47880,8 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
           if ( is_optional ) {
             wr.out(" = ", false);
             this.WalkNode(right, ctx, wr);
-            wr.out(".clone();", true);
+            this.rustOutClone(wr);
+            wr.out(";", true);
           } else {
             wr.out(" = ", false);
             this.WalkNode(right, ctx, wr);
@@ -47822,14 +47921,14 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
             wr.out(" = Some(Rc::downgrade(&Rc::new(RefCell::new(", false);
             this.WalkNode(right, ctx, wr);
             if ( should_clone_rhs ) {
-              wr.out(".clone()", false);
+              this.rustOutClone(wr);
             }
             wr.out("))));", true);
           } else {
             wr.out(" = Rc::downgrade(&Rc::new(RefCell::new(", false);
             this.WalkNode(right, ctx, wr);
             if ( should_clone_rhs ) {
-              wr.out(".clone()", false);
+              this.rustOutClone(wr);
             }
             wr.out(")));", true);
           }
@@ -47858,7 +47957,8 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
           if ( optCoerce.length > 0 ) {
             wr.out((".clone().map(|__u| __u as Rc<RefCell<dyn " + optCoerce) + "Trait>>);", true);
           } else {
-            wr.out(".clone();", true);
+            this.rustOutClone(wr);
+            wr.out(";", true);
           }
         } else {
           if ( is_self_ref ) {
@@ -47886,7 +47986,8 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                 if ( this.rustExprIsOptional(right, ctx) ) {
                   wr.out(" = ", false);
                   this.WalkNode(right, ctx, wr);
-                  wr.out(".clone();", true);
+                  this.rustOutClone(wr);
+                  wr.out(";", true);
                 } else {
                   wr.out(" = Some(", false);
                   this.WalkNode(right, ctx, wr);
@@ -47915,7 +48016,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                   }
                   this.WalkNode(right, ctx, wr);
                   if ( should_clone_rhs ) {
-                    wr.out(".clone()", false);
+                    this.rustOutClone(wr);
                   }
                   if ( ftReentrant ) {
                     wr.out("))", false);
@@ -47941,7 +48042,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                 wr.out(" = Some(RefCell::new(", false);
                 this.WalkNode(right, ctx, wr);
                 if ( should_clone_rhs ) {
-                  wr.out(".clone()", false);
+                  this.rustOutClone(wr);
                 }
                 wr.out("));", true);
               } else {
@@ -47967,7 +48068,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                   if ( rhs_str_ref ) {
                     wr.out(".to_string()", false);
                   } else {
-                    wr.out(".clone()", false);
+                    this.rustOutClone(wr);
                   }
                 }
                 if ( optAssignRcWrap ) {
@@ -48017,12 +48118,12 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
           } else {
             if ( rhs_is_already_boxed_trait ) {
               this.WalkNode(right, ctx, wr);
-              wr.out(".clone()", false);
+              this.rustOutClone(wr);
             } else {
               wr.out("Rc::new(RefCell::new(", false);
               this.WalkNode(right, ctx, wr);
               if ( should_clone_rhs ) {
-                wr.out(".clone()", false);
+                this.rustOutClone(wr);
               }
               wr.out("))", false);
             }
@@ -48039,7 +48140,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
               if ( rhs_str_ref ) {
                 wr.out(".to_string()", false);
               } else {
-                wr.out(".clone()", false);
+                this.rustOutClone(wr);
               }
             }
             if ( plainAssignRcWrap ) {
@@ -48197,7 +48298,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                       if ( this.rustStrRefRead(nVal) ) {
                         wr.out(".to_string()", false);
                       } else {
-                        wr.out(".clone()", false);
+                        this.rustOutClone(wr);
                       }
                     }
                   }
@@ -48206,7 +48307,9 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
               wr.out(")", false);
               const tn = retVal.eval_type_name;
               if ( tn == "string" || retVal.eval_type == 10 ) {
-                wr.out(".clone()", false);
+                if ( this.rustReturnIsOwned(retVal, "", ctx, wr) == false ) {
+                  this.rustOutClone(wr);
+                }
               }
               wr.out(";", true);
               return;
@@ -48273,6 +48376,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
         if ( retNeedsRcWrap ) {
           wr.out("Rc::new(RefCell::new(", false);
         }
+        const retMark = wr.lineMark();
         ctx.setInExpr();
         this.WalkNode(retVal, ctx, wr);
         ctx.unsetInExpr();
@@ -48305,6 +48409,11 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
             }
           }
         }
+        if ( needs_ret_clone ) {
+          if ( this.rustReturnIsOwned(retVal, wr.textFrom(retMark), ctx, wr) ) {
+            needs_ret_clone = false;
+          }
+        }
         let ret_to_vec = false;
         if ( retVal.value_type == 11 ) {
           if ( retVal.hasParamDesc ) {
@@ -48330,7 +48439,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
             if ( this.rustStrRefRead(retVal) ) {
               wr.out(".to_string()", false);
             } else {
-              wr.out(".clone()", false);
+              this.rustOutClone(wr);
             }
           }
         }
@@ -48516,7 +48625,8 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
             ctx.setInExpr();
             this.WalkNode(pushVal, ctx, wr);
             ctx.unsetInExpr();
-            wr.out(".clone();", true);
+            this.rustOutClone(wr);
+            wr.out(";", true);
             right_1.rust_use_tmpvar = pushValTmp;
           }
         }
@@ -48564,12 +48674,12 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
         }
         if ( push_rc_state == 1 ) {
           this.rustWalkOperand(right_1, ctx, wr);
-          wr.out(".clone()", false);
+          this.rustOutClone(wr);
         }
         if ( push_rc_state == 2 ) {
           this.rustWalkOperand(right_1, ctx, wr);
           if ( this.rustValueIsBorrowedHandle(right_1, ctx) ) {
-            wr.out(".clone()", false);
+            this.rustOutClone(wr);
           }
         }
         ctx.unsetInExpr();
@@ -48595,7 +48705,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
           if ( this.rustSliceRefRead(right_1) ) {
             wr.out(".to_vec()", false);
           } else {
-            wr.out(".clone()", false);
+            this.rustOutClone(wr);
           }
         }
       } else {
@@ -48610,7 +48720,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                   if ( this.rustSliceRefRead(right_1) ) {
                     wr.out(".to_vec()", false);
                   } else {
-                    wr.out(".clone()", false);
+                    this.rustOutClone(wr);
                   }
                 }
               }
@@ -49067,7 +49177,8 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
       if ( hoistColl ) {
         wr.out(("let " + itName) + " = ", false);
         this.rustWriteOperand(coll, ctx, wr);
-        wr.out(".clone();", true);
+        this.rustOutClone(wr);
+        wr.out(";", true);
       }
       wr.out("for ", false);
       if ( needsMut ) {
@@ -49137,7 +49248,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
     this.rustWriteOperand(idx, ctx, wr);
     wr.out(" as usize]", false);
     if ( itemIsCopy == false ) {
-      wr.out(".clone()", false);
+      this.rustOutClone(wr);
     }
     wr.out(";", true);
     const sCtx = ctx.fork();
@@ -49207,6 +49318,12 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
       }
     }
     return false;
+  };
+  rustFnDeclName (fd) {
+    if ( fd.compiledName.length > 0 ) {
+      return this.adjustType(fd.compiledName);
+    }
+    return this.adjustType(fd.name);
   };
   rustMethodInTraitIface (cl, name, ctx) {
     if ( cl.is_extended_by_children ) {
@@ -50225,7 +50342,8 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
     if ( wrote == false ) {
       wr.out("()", false);
     }
-    wr.out(".clone();", true);
+    this.rustOutClone(wr);
+    wr.out(";", true);
     this.rust_last_recv_tmp = hoistName;
     return true;
   };
@@ -50558,7 +50676,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
             const htVs = ( Object.prototype.hasOwnProperty.call(htc.method_variants, htVar) ? htc.method_variants[htVar] : undefined );
             // Loop start
             for ( const htv of htVs.variants) {
-              header.out(("fn " + this.adjustType(htv.name)) + "(", false);
+              header.out(("fn " + this.rustFnDeclName(htv)) + "(", false);
               this.writeRustReceiver(( typeof(htc.rust_trait_mut[htv.name] ) != "undefined" && Object.prototype.hasOwnProperty.call(htc.rust_trait_mut, htv.name) ), header);
               this.rust_in_trait_decl = true;
               this.writeArgsDef(htv, ctx, header);
@@ -51135,7 +51253,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
             wr.out("))", false);
           }
           if ( fldRcState == 1 ) {
-            wr.out(".clone()", false);
+            this.rustOutClone(wr);
           }
           if ( pvar_1.rust_interior_cell ) {
             if ( this.rustCellIsCopy(pvar_1) ) {
@@ -51241,7 +51359,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
       if ( vnn.hasFlag("main") ) {
         continue;
       }
-      wr.out(("pub fn " + this.adjustType(variant.name)) + "(", false);
+      wr.out(("pub fn " + this.rustFnDeclName(variant)) + "(", false);
       this.writeArgsDef(variant, ctx, wr);
       this.writeRustFnClose(variant, ctx, wr);
       wr.out(" {", true);
@@ -51291,7 +51409,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
           }
         }
         variant_1.rust_can_be_static = method_uses_this == false;
-        wr.out(((this.rustPubPrefix(ctx) + "fn ") + this.adjustType(variant_1.name)) + "(", false);
+        wr.out(((this.rustPubPrefix(ctx) + "fn ") + this.rustFnDeclName(variant_1)) + "(", false);
         if ( method_uses_this ) {
           let method_is_in_trait = false;
           if ( cl.is_extended_by_children ) {
@@ -51435,7 +51553,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                 }
               }
               variant_2.rust_can_be_static = method_uses_this_1 == false;
-              wr.out(((this.rustPubPrefix(ctx) + "fn ") + this.adjustType(variant_2.name)) + "(", false);
+              wr.out(((this.rustPubPrefix(ctx) + "fn ") + this.rustFnDeclName(variant_2)) + "(", false);
               if ( method_uses_this_1 ) {
                 if ( pc.is_extended_by_children ) {
                   this.rustFillTraitMutations(pc, ctx);
@@ -51548,7 +51666,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
         const mVs_2 = ( Object.prototype.hasOwnProperty.call(cl.method_variants, fnVar_2) ? cl.method_variants[fnVar_2] : undefined );
         // Loop start
         for ( const variant_3 of mVs_2.variants) {
-          wr.out(("fn " + this.adjustType(variant_3.name)) + "(", false);
+          wr.out(("fn " + this.rustFnDeclName(variant_3)) + "(", false);
           this.rustFillTraitMutations(cl, ctx);
           this.writeRustReceiver(( typeof(cl.rust_trait_mut[variant_3.name] ) != "undefined" && Object.prototype.hasOwnProperty.call(cl.rust_trait_mut, variant_3.name) ) && this.rust_trait_self_is_handle == false, wr);
           this.rust_in_trait_decl = true;
@@ -51573,17 +51691,17 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
         const mVs_3 = ( Object.prototype.hasOwnProperty.call(cl.method_variants, fnVar_3) ? cl.method_variants[fnVar_3] : undefined );
         // Loop start
         for ( const variant_4 of mVs_3.variants) {
-          wr.out(("fn " + this.adjustType(variant_4.name)) + "(", false);
+          wr.out(("fn " + this.rustFnDeclName(variant_4)) + "(", false);
           this.writeRustReceiver(( typeof(cl.rust_trait_mut[variant_4.name] ) != "undefined" && Object.prototype.hasOwnProperty.call(cl.rust_trait_mut, variant_4.name) ) && this.rust_trait_self_is_handle == false, wr);
           this.writeArgsDef(variant_4, ctx, wr);
           this.writeRustFnClose(variant_4, ctx, wr);
           wr.out(" {", true);
           wr.indent(1);
           if ( variant_4.rust_can_be_static && this.rust_trait_self_is_handle == false ) {
-            wr.out(((cl.name + "::") + this.adjustType(variant_4.name)) + "(", false);
+            wr.out(((cl.name + "::") + this.rustFnDeclName(variant_4)) + "(", false);
             this.writeTraitForwardArgs(variant_4, ctx, wr, false);
           } else {
-            wr.out(((cl.name + "::") + this.adjustType(variant_4.name)) + "(self", false);
+            wr.out(((cl.name + "::") + this.rustFnDeclName(variant_4)) + "(self", false);
             this.writeTraitForwardArgs(variant_4, ctx, wr, true);
           }
           wr.out(")", true);
@@ -51627,7 +51745,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
               const mVs_4 = ( Object.prototype.hasOwnProperty.call(pc_1.method_variants, fnVar_4) ? pc_1.method_variants[fnVar_4] : undefined );
               // Loop start
               for ( const variant_5 of mVs_4.variants) {
-                wr.out(("fn " + this.adjustType(variant_5.name)) + "(", false);
+                wr.out(("fn " + this.rustFnDeclName(variant_5)) + "(", false);
                 this.rustFillTraitMutations(pc_1, ctx);
                 this.writeRustReceiver(( typeof(pc_1.rust_trait_mut[variant_5.name] ) != "undefined" && Object.prototype.hasOwnProperty.call(pc_1.rust_trait_mut, variant_5.name) ) && this.rust_trait_self_is_handle == false, wr);
                 this.writeArgsDef(variant_5, ctx, wr);
@@ -51645,10 +51763,10 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                   }
                 }
                 if ( isStatic && this.rust_trait_self_is_handle == false ) {
-                  wr.out(((cl.name + "::") + this.adjustType(variant_5.name)) + "(", false);
+                  wr.out(((cl.name + "::") + this.rustFnDeclName(variant_5)) + "(", false);
                   this.writeTraitForwardArgs(variant_5, ctx, wr, false);
                 } else {
-                  wr.out(((cl.name + "::") + this.adjustType(variant_5.name)) + "(self", false);
+                  wr.out(((cl.name + "::") + this.rustFnDeclName(variant_5)) + "(self", false);
                   this.writeTraitForwardArgs(variant_5, ctx, wr, true);
                 }
                 wr.out(")", true);
@@ -51898,7 +52016,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
         this.WalkNode(nVal, ctx, wr);
         wr.suppress_expr_parens = false;
         ctx.unsetInExpr();
-        wr.out(".clone()", false);
+        this.rustOutClone(wr);
       }
       wr.out(")", false);
       return true;
@@ -51908,7 +52026,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
     this.WalkNode(nVal, ctx, wr);
     wr.suppress_expr_parens = false;
     ctx.unsetInExpr();
-    wr.out(".clone()", false);
+    this.rustOutClone(wr);
     return true;
   };
   rustUnionReturnOf (fnDesc, ctx) {
@@ -56081,6 +56199,18 @@ class RangerScalaClassWriter  extends RangerGenericClassWriter {
     wr.out("try {", true);
     wr.indent(1);
   };
+  writeForBody (body, hasContinue, ctx, wr) {
+    if ( hasContinue == false ) {
+      this.WalkNode(body, ctx, wr);
+      return;
+    }
+    wr.out("val __continue__ = new Breaks", true);
+    wr.out("__continue__.breakable {", true);
+    wr.indent(1);
+    this.WalkNode(body, ctx, wr);
+    wr.indent(-1);
+    wr.out("}", true);
+  };
   CustomOperator (node, ctx, wr) {
     const fc = node.getFirst();
     const cmd = fc.vref;
@@ -56100,8 +56230,7 @@ class RangerScalaClassWriter  extends RangerGenericClassWriter {
         }
       }));
       if ( continue_cnt > 0 ) {
-        ctx.addError(node, "oops, sorry. Currently Scala output can not handle for-loops with continue :/");
-        return;
+        wr.addImport("scala.util.control._");
       }
       if ( break_cnt > 0 ) {
         wr.addImport("scala.util.control._");
@@ -56118,7 +56247,7 @@ class RangerScalaClassWriter  extends RangerGenericClassWriter {
         this.WalkNode(listNode, ctx, wr);
         wr.out(" ) {", true);
         wr.indent(1);
-        this.WalkNode(bodyNode, ctx, wr);
+        this.writeForBody(bodyNode, continue_cnt > 0, ctx, wr);
         wr.indent(-1);
         wr.out("}", true);
         if ( break_cnt > 0 ) {
@@ -56142,7 +56271,7 @@ class RangerScalaClassWriter  extends RangerGenericClassWriter {
       wr.out("(", false);
       this.WalkNode(indexNode, ctx, wr);
       wr.out(")", true);
-      this.WalkNode(bodyNode, ctx, wr);
+      this.writeForBody(bodyNode, continue_cnt > 0, ctx, wr);
       wr.indent(-1);
       wr.out("}", true);
       if ( break_cnt > 0 ) {
@@ -57780,6 +57909,25 @@ class RangerGolangClassWriter  extends RangerGenericClassWriter {
     ctx.unsetInExpr();
     wr.out(")", false);
   };
+  goDiscardReads (node, ctx, wr) {
+    if ( (node.children.length == 0 && node.ns.length == 1) && node.hasParamDesc ) {
+      const p = node.paramDesc;
+      if ( (p.read_cnt <= 1 && p.is_class_variable == false) && ctx.isDefinedClass(node.vref) == false ) {
+        wr.out("_ = " + p.compiledName, true);
+      }
+    }
+    if ( node.ns.length > 1 && node.nsp.length > 0 ) {
+      const rootP = node.nsp[0];
+      const rootName = node.ns[0];
+      if ( ((rootName != "this" && rootP.is_class_variable == false) && ctx.isVarDefined(rootName)) && ctx.isDefinedClass(rootName) == false ) {
+        wr.out("_ = " + rootP.compiledName, true);
+      }
+    }
+    // Loop start
+    for ( const ch of node.children) {
+      this.goDiscardReads(ch, ctx, wr);
+    }
+  };
   writeVarDef (node, ctx, wr) {
     if ( node.hasParamDesc ) {
       const nn = node.children[1];
@@ -57809,6 +57957,9 @@ class RangerGolangClassWriter  extends RangerGenericClassWriter {
         if ( b_can_skip ) {
           wr.out(("/* unused:  " + p.compiledName) + "*/", true);
           b_not_used = true;
+          if ( node.children.length > 2 ) {
+            this.goDiscardReads(node.getThird(), ctx, wr);
+          }
           return;
         }
       }
@@ -80646,7 +80797,7 @@ class CLIConsole  {
     this.inputFile = "";
     this.outputFile = "";
     this.targetLanguage = "";
-    this.compilerVersion = "4.1.0";
+    this.compilerVersion = "4.3.0";
     this.useColors = ((typeof process !== "undefined" && process.stdout && process.stdout.isTTY) || false);
     this.startTime = Date.now();
   }
@@ -95350,6 +95501,7 @@ class RsExpr  {
     this.code = "";
     this.ty = new RsType("unknown");
     this.simple = false;
+    this.store = "";
   }
 }
 RsExpr.of = function(c, t) {
@@ -96691,6 +96843,7 @@ class RustLower  {
     this.backOf = {};
     this.caseOfVar = {};
     this.selfIsMut = false;
+    this.tempStore = {};
     this.variantAliases = {};
     this.optInCollectionReported = false;
     this.lastVecName = "";
@@ -103182,8 +103335,18 @@ class RustLower  {
       this.out.line((("def " + this.declText((name + "@(place)"), t)) + " ") + v.code);
       return name;
     }
+    if ( (((t.kind == "map" || t.kind == "set") || t.kind == "vec") && v.store != "") && false == this.isBytes(t) ) {
+      this.out.line((("def " + this.declText((name + "@(place)"), t)) + " ") + v.code);
+      this.tempStore[name] = v.store;
+      return name;
+    }
     this.out.line((("def " + this.declText(name, t)) + " ") + v.code);
     return name;
+  };
+  mapStored (m) {
+    if ( ( typeof(this.tempStore[m] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.tempStore, m) ) ) {
+      this.out.line(( Object.prototype.hasOwnProperty.call(this.tempStore, m) ? this.tempStore[m] : undefined ) + m);
+    }
   };
   valueTemp (t) {
     const name = this.tmp("v");
@@ -105019,6 +105182,7 @@ class RustLower  {
           k,
           this.lastVecName
         ));
+        this.mapStored(m);
       }
       return;
     }
@@ -105038,6 +105202,7 @@ class RustLower  {
               slot.slotKey,
               slot.rname
             ));
+            this.mapStored(slot.slotMap);
           }
           if ( slot.backTo != "" ) {
             this.out.line((slot.backTo + " = ") + slot.rname);
@@ -106017,6 +106182,7 @@ class RustLower  {
         init = this.newValueCode(vt, at);
       }
       this.out.line(this.mapSetLine(m, rv.ty, k, init));
+      this.mapStored(m);
       this.out.dedent();
       this.out.line("}");
       return RsExpr.of((((("(unwrap (get " + this.mapR(m, rv.ty)) + " ") + k) + "))"), vt);
@@ -106058,10 +106224,12 @@ class RustLower  {
         const was = this.tmp("had");
         this.out.line((((("def " + was) + ":boolean (has ") + this.mapR(m, t)) + " ") + (kn2 + ")"));
         this.out.line((("set " + m) + " ") + (kn2 + " true"));
+        this.mapStored(m);
         return RsExpr.of((("(! " + was) + ")"), RsType.mk("bool"));
       }
       const vv = this.lowerExprCopy(args[1], vt);
       this.out.line(this.mapSetLine(m, t, kv.code, vv.code));
+      this.mapStored(m);
       return this.unit();
     }
     if ( name == "contains_key" || name == "contains" ) {
@@ -106084,6 +106252,7 @@ class RustLower  {
       } else {
         this.out.line((("rs_map_remove " + m) + " ") + k4.code);
       }
+      this.mapStored(m);
       return this.unit();
     }
     if ( name == "len" ) {
@@ -106220,7 +106389,9 @@ class RustLower  {
       }
       const v = this.bindTemp(rv, t, "vec");
       const iv = this.lowerExpr(ixN, RsType.mk("int"));
-      return RsExpr.of((((("(itemAt " + v) + " ") + iv.code) + ")"), t.arg(0));
+      const el = RsExpr.of((((("(itemAt " + v) + " ") + iv.code) + ")"), t.arg(0));
+      el.store = ((("set_at " + v) + " ") + iv.code) + " ";
+      return el;
     }
     if ( t.kind == "map" ) {
       const m = this.bindTemp(rv, t, "map");
@@ -106259,6 +106430,7 @@ class RustLower  {
         newV = this.arith(bop2, sv, rhsV, sv.ty);
       }
       this.out.line(this.mapSetLine(m, ev.ty, k, newV));
+      this.mapStored(m);
       return;
     }
     const bop = op.substring(0, op.length - 1 );
@@ -106365,6 +106537,7 @@ class RustLower  {
         const m = this.bindTemp(cv, cv.ty, "map");
         const kv = this.lowerExpr(lhs.kid(1), cv.ty.arg(0));
         this.out.line(this.mapSetLine(m, cv.ty, kv.code, v.code));
+        this.mapStored(m);
         return;
       }
       const vec = this.bindTemp(cv, cv.ty, "vec");
@@ -107499,6 +107672,7 @@ class RustLower  {
     let code = "";
     let found = false;
     let polyfill = "";
+    let imports = "";
     let listed = [];
     // Loop start
     for ( const arm of arms.kids) {
@@ -107512,9 +107686,21 @@ class RustLower  {
         polyfill = pex.value;
         continue;
       }
+      if ( an == want + "_import" && arm.kind == "native_arm" ) {
+        const iex = arm.kid(0);
+        if ( iex.kind != "lit" || false == iex.hasMod("str") ) {
+          this.err(arm, ("the `" + arm.name) + "` arm of native! must be a string literal");
+          return this.unit();
+        }
+        imports = iex.value;
+        continue;
+      }
       listed.push(an);
       if ( an == want && arm.kind == "native_arm" ) {
         const ex = arm.kid(0);
+        if ( want == "rust" && (ex.kind != "lit" || false == ex.hasMod("str")) ) {
+          continue;
+        }
         if ( ex.kind != "lit" || false == ex.hasMod("str") ) {
           this.err(arm, ("the `" + arm.name) + "` arm of native! must be a string literal of target code");
           return this.unit();
@@ -107602,6 +107788,16 @@ class RustLower  {
     let tpl = [];
     if ( polyfill != "" ) {
       tpl.push(("(create_polyfill " + this.rangerString(polyfill)) + ")");
+    }
+    // Loop start
+    {
+      const __rg_list = imports.split(" ");
+      for ( let oi = 0; oi < __rg_list.length; oi++) {
+        var one = __rg_list[oi];
+        if ( one.trim() != "" ) {
+          tpl.push(("(imp " + this.rangerString(one.trim())) + ")");
+        }
+      }
     }
     let pk = 0;
     while (pk < pieces.length) {

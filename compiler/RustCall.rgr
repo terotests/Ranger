@@ -195,7 +195,7 @@ extension RangerRustClassWriter {
             ; a field read through a cell (`o.borrow().name`) cannot be
             ; moved out of the borrow (E0507): the temporary takes a copy
             if ((arg.value_type == RangerNodeType.VRef) && ((array_length arg.ns) > 1)) {
-              wr.out(".clone()" false)
+              this.rustOutClone(wr)
             }
             wr.out(";" true)
 
@@ -270,11 +270,11 @@ extension RangerRustClassWriter {
                   ; the binding OWNS the handle: reading one out of a
                   ; borrow moves it, and a `Ref<'_, T>` cannot be moved out
                   ; of. An Rc clone is a refcount bump.
-                  wr.out(".clone()" false)
+                  this.rustOutClone(wr)
                   wr.out((((("; let " + exprSelfRcTmp) + "_r = ") + "") + "") false)
                 }
               }
-              wr.out(((stC.name + "::") + (this.adjustType(method.vref))) false)
+              wr.out(((stC.name + "::") + (this.adjustType((ctx.transformMemberWord(method.vref))))) false)
               hc_static = true
             }
           }
@@ -340,7 +340,7 @@ extension RangerRustClassWriter {
           ctx.setInExpr()
           this.WalkNode(obj ctx wr)
           ctx.unsetInExpr()
-          wr.out(".clone()" false)
+          this.rustOutClone(wr)
           ; the call lands in a binding, not the block tail: a tail
           ; expression keeps its RefMut temporary alive past the drop of
           ; the receiver binding (E0597)
@@ -602,7 +602,7 @@ extension RangerRustClassWriter {
             if (this.rustStrRefRead(arg)) {
               wr.out(".to_string()" false)
             } {
-              wr.out(".clone()" false)
+              this.rustOutClone(wr)
             }
           } {
             ; a bare non-Copy name handed to an owned parameter MOVES and
@@ -612,7 +612,7 @@ extension RangerRustClassWriter {
               if (this.rustStrRefRead(arg)) {
                 wr.out(".to_string()" false)
               } {
-                wr.out(".clone()" false)
+                this.rustOutClone(wr)
               }
             }
           }
@@ -1180,7 +1180,8 @@ extension RangerRustClassWriter {
                   wr.out(";" true)
                 }
               } {
-                wr.out(".clone();" true)
+                this.rustOutClone(wr)
+                wr.out(";" true)
               }
             }
             ; a mutable temp is a copy of the argument; the callee's writes
@@ -1234,7 +1235,7 @@ extension RangerRustClassWriter {
           if (!null? fnContainerClass) {
             def containerClass:RangerAppClassDesc (unwrap fnContainerClass)
             def methodName:string (itemAt fc.ns ((array_length fc.ns) - 1))
-            wr.out((((this.rustStaticCallClassName(containerClass fc ctx)) + "::") + (this.adjustType(methodName))) false)
+            wr.out((((this.rustStaticCallClassName(containerClass fc ctx)) + "::") + (this.adjustType((ctx.transformMemberWord(methodName))))) false)
           } {
             ; Fallback to WriteVRef
             rust_call_receiver_mut = (this.rustReceiverMutFor(node fc ctx))
@@ -1384,7 +1385,7 @@ extension RangerRustClassWriter {
                     if (this.rustSliceRefRead(nVal)) {
                       wr.out(".to_vec()" false)
                     } {
-                      wr.out(".clone()" false)
+                      this.rustOutClone(wr)
                     }
                   }
                 } {
@@ -1411,7 +1412,7 @@ extension RangerRustClassWriter {
                         if (this.rustStrRefRead(nVal)) {
                           wr.out(".to_string()" false)
                         } {
-                          wr.out(".clone()" false)
+                          this.rustOutClone(wr)
                         }
                       }
                     }
@@ -1610,7 +1611,7 @@ extension RangerRustClassWriter {
                       if (this.rustSliceRefRead(nVal)) {
                         wr.out(".to_vec()" false)
                       } {
-                        wr.out(".clone()" false)
+                        this.rustOutClone(wr)
                       }
                     }
                   }
@@ -1661,7 +1662,7 @@ extension RangerRustClassWriter {
           def containerClass:RangerAppClassDesc (unwrap fnContainerClass)
           ; Get method name from fc.ns (e.g., ["this", "buildHuffmanCodes"])
           def methodName:string (itemAt fc.ns ((array_length fc.ns) - 1))
-          wr.out((((this.rustStaticCallClassName(containerClass fc ctx)) + "::") + (this.adjustType(methodName))) false)
+          wr.out((((this.rustStaticCallClassName(containerClass fc ctx)) + "::") + (this.adjustType((ctx.transformMemberWord(methodName))))) false)
           wr.out("(" false)
           ; a receiverless method still takes the hidden receiver handle
           def selfCallSelfRc:boolean (this.writeSelfRcReceiverArg(node fc ctx wr))
@@ -1784,7 +1785,7 @@ extension RangerRustClassWriter {
                       if (this.rustSliceRefRead(nVal)) {
                         wr.out(".to_vec()" false)
                       } {
-                        wr.out(".clone()" false)
+                        this.rustOutClone(wr)
                       }
                     }
                   }
@@ -1836,7 +1837,7 @@ extension RangerRustClassWriter {
           def containerClass2:RangerAppClassDesc (unwrap fnContainerClass2)
           ; Get method name from fc.ns (last element is method name)
           def methodName2:string (itemAt fc.ns ((array_length fc.ns) - 1))
-          wr.out((((this.rustStaticCallClassName(containerClass2 fc ctx)) + "::") + (this.adjustType(methodName2))) false)
+          wr.out((((this.rustStaticCallClassName(containerClass2 fc ctx)) + "::") + (this.adjustType((ctx.transformMemberWord(methodName2))))) false)
           wr.out("(" false)
           ; a method that stores `this` takes the hidden receiver handle even
           ; when it is emitted without a `self` — the static SPELLING of the
@@ -1960,7 +1961,7 @@ extension RangerRustClassWriter {
                       if (this.rustSliceRefRead(nVal)) {
                         wr.out(".to_vec()" false)
                       } {
-                        wr.out(".clone()" false)
+                        this.rustOutClone(wr)
                       }
                     }
                   }
@@ -2181,7 +2182,7 @@ extension RangerRustClassWriter {
               ; survives, and .clone() on a Copy type is clippy's clone_on_copy
               if (is_self_call && (this.containsSelfReference(nVal))) {
                 if ((this.rustStaticStrRead(nVal)) == false) {
-                  wr.out(".clone()" false)
+                  this.rustOutClone(wr)
                 }
               }
             }
@@ -2208,7 +2209,7 @@ extension RangerRustClassWriter {
             this.WalkNode(nVal ctx wr)
             wr.suppress_expr_parens = false
             ctx.unsetInExpr()
-            wr.out(".clone()" false)
+            this.rustOutClone(wr)
           } {
             ; `this` handed to a parameter of a CONCRETE class, from a method
             ; whose hidden receiver is typed as the trait object: the two are
@@ -2340,7 +2341,10 @@ extension RangerRustClassWriter {
               }
               ; If value is already Rc<RefCell<...>>, clone it (for shared ownership)
               if value_already_rc_wrapped {
-                wr.out(".clone()" false)
+                ; a call result is a handle of its own already
+                if ((this.rustCallIsOwned(nVal ctx)) == false) {
+                  this.rustOutClone(wr)
+                }
               } {
                 if needs_clone {
                   if (this.rustArgIsNameRead(nVal)) {
@@ -2350,7 +2354,7 @@ extension RangerRustClassWriter {
                       if (this.rustSliceRefRead(nVal)) {
                         wr.out(".to_vec()" false)
                       } {
-                        wr.out(".clone()" false)
+                        this.rustOutClone(wr)
                       }
                     }
                   }
@@ -2451,7 +2455,7 @@ extension RangerRustClassWriter {
                 if (this.rustSliceRefRead(n)) {
                   wr.out(".to_vec()" false)
                 } {
-                  wr.out(".clone()" false)
+                  this.rustOutClone(wr)
                 }
               }
             }
@@ -2509,7 +2513,7 @@ extension RangerRustClassWriter {
     } {
       wr.out((this.adjustType(hrD.name)) false)
     }
-    wr.out(".clone()" false)
+    this.rustOutClone(wr)
     if hrD.is_optional {
       wr.out(".unwrap()" false)
     }
@@ -2655,7 +2659,7 @@ extension RangerRustClassWriter {
             if (this.rustStrRefRead(cReal)) {
               wr.out(".to_string()" false)
             } {
-              wr.out(".clone()" false)
+              this.rustOutClone(wr)
             }
           }
           wr.out(";" true)
@@ -2792,7 +2796,7 @@ extension RangerRustClassWriter {
               wr.out(".to_string()" false)
             } {
               if (this.rustArgIsNameRead(rA)) {
-                wr.out(".clone()" false)
+                this.rustOutClone(wr)
               }
             }
             wr.out(";" true)

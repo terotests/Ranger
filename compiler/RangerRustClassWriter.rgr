@@ -550,6 +550,90 @@ class RangerRustClassWriter {
     return false
   }
 
+  ; `.clone()` after a value that does not already end with one: a clone of a
+  ; clone is the same value made twice.
+  fn rustOutClone:void (wr:CodeWriter) {
+    if (wr.endsWithText(".clone()")) {
+      return
+    }
+    wr.out(".clone()" false)
+  }
+
+  ; A call of a method or a static method written in the program, or `new`:
+  ; what comes back is an owned value, never a reference.
+  fn rustCallIsOwned:boolean (node:CodeNode ctx:RangerAppWriterContext) {
+    def v:CodeNode (this.rustUnwrapParens(node))
+    if v.hasNewOper {
+      return true
+    }
+    if (v.hasFnCall && (!null? v.fnDesc)) {
+      def fd:RangerAppFunctionDesc (unwrap v.fnDesc)
+      if fd.is_lambda {
+        return false
+      }
+      ; a static method's desc names no class: the name decides below
+      if (!null? fd.container_class) {
+        def cc:RangerAppClassDesc (unwrap fd.container_class)
+        ; a Rust crate's own function may hand back a reference
+        return ((cc.is_system || cc.is_trait) == false)
+      }
+    }
+    if ((array_length v.children) != 2) {
+      return false
+    }
+    def fc:CodeNode (v.getFirst())
+    if ((array_length fc.ns) != 2) {
+      return false
+    }
+    def owner:string (itemAt fc.ns 0)
+    if ((ctx.isVarDefined(owner)) || ((ctx.isDefinedClass(owner)) == false)) {
+      return false
+    }
+    def ownerCl:RangerAppClassDesc (ctx.findClass(owner))
+    if (ownerCl.is_system || ownerCl.is_trait) {
+      return false
+    }
+    return (ownerCl.hasStaticMethod((itemAt fc.ns 1)))
+  }
+
+  ; Is the value of this `return`, written as `text`, already owned by the
+  ; function? Then it moves out and a `.clone()` only copies a value about to
+  ; be dropped -- a whole Vec when a list is returned.
+  fn rustReturnIsOwned:boolean (node:CodeNode text:string ctx:RangerAppWriterContext wr:CodeWriter) {
+    def v:CodeNode (this.rustUnwrapParens(node))
+    if (this.rustStrRefRead(v)) {
+      return false
+    }
+    if (((wr.endsWithText(".clone()")) || (wr.endsWithText(".to_string()"))) || (wr.endsWithText(".to_vec()"))) {
+      return true
+    }
+    if ((trim text) == "String::new()") {
+      return true
+    }
+    if (v.isFirstVref("+")) {
+      return ((indexOf (trim text) "format!(") == 0)
+    }
+    if (this.rustCallIsOwned(v ctx)) {
+      return true
+    }
+    if ((v.value_type != RangerNodeType.VRef) || (v.hasParamDesc == false)) {
+      return false
+    }
+    if ((array_length v.ns) != 1) {
+      return false
+    }
+    def p:RangerAppParamDesc v.paramDesc
+    ; a name a closure captured is still borrowed by it, and one captured BY
+    ; the closure this return is in cannot move out of it
+    if (((p.rust_owned_local == false) || p.is_captured) || (ctx.inLambda())) {
+      return false
+    }
+    if (p.is_class_variable || p.rust_static_str) {
+      return false
+    }
+    return true
+  }
+
   ; a read that yields a str REFERENCE rather than an owned String — a
   ; promoted static string, or a borrowed &str string parameter. An owned
   ; sink converts such a read with .to_string(); .clone() would only copy
@@ -648,7 +732,7 @@ class RangerRustClassWriter {
         if arg.hasParamDesc {
           def ap:RangerAppParamDesc (unwrap arg.paramDesc)
           if ((this.rustFieldIsCopyScalar(ap ctx)) == false) {
-            wr.out(".clone()" false)
+            this.rustOutClone(wr)
             lcCloned = true
           }
         }
@@ -656,7 +740,7 @@ class RangerRustClassWriter {
       ; a lambda call MOVES its arguments, and `this` has no desc to ask
       if (lcCloned == false) {
         if (this.rustValueIsBorrowedHandle(arg ctx)) {
-          wr.out(".clone()" false)
+          this.rustOutClone(wr)
         }
       }
     }
@@ -2959,7 +3043,7 @@ class RangerRustClassWriter {
         this.WalkNode(fVal ctx wr)
         ctx.unsetInExpr()
         if needsCopy {
-          wr.out(".clone()" false)
+          this.rustOutClone(wr)
         }
         wr.out("," true)
       }
@@ -3141,6 +3225,7 @@ class RangerRustClassWriter {
       } {
         wr.out(((("let " + unused_pfx) + (this.adjustType(p.compiledName))) + ": ") false)
       }
+      p.rust_owned_local = true
       def nameN:CodeNode (unwrap p.nameNode)
       
       ; Rust: Check if RHS is an optional field - we need to unwrap it and use non-optional type.
@@ -3336,7 +3421,7 @@ class RangerRustClassWriter {
             if (!null? tiCls) {
               def tiC:RangerAppClassDesc (unwrap tiCls)
               if (this.rustClassIsShared(tiC.name ctx)) {
-                wr.out(".clone()" false)
+                this.rustOutClone(wr)
               }
             }
           }
@@ -3350,7 +3435,7 @@ class RangerRustClassWriter {
                 if thisInit.hasParamDesc {
                   def biP:RangerAppParamDesc thisInit.paramDesc
                   if ((biP.rust_borrow_type == 1) && biP.rust_needs_rc_wrap) {
-                    wr.out(".clone()" false)
+                    this.rustOutClone(wr)
                   }
                 }
               }
@@ -3367,7 +3452,7 @@ class RangerRustClassWriter {
             }
           }
           if (init_rc_state == 1) {
-            wr.out(".clone()" false)
+            this.rustOutClone(wr)
           }
         }
         if ((local_needs_rc_wrap && eff_optional) && (optInitPassthrough == false)) {
@@ -3382,14 +3467,14 @@ class RangerRustClassWriter {
         ; The clone is of the Option, so it costs one Rc bump.
         if optInitPassthrough {
           if (value.value_type == RangerNodeType.VRef) {
-            wr.out(".clone()" false)
+            this.rustOutClone(wr)
           }
         }
 
         ; If RHS was optional field, unwrap it — unless the local itself
         ; keeps the Option (an optional shared local): Option = Option
         if (keepOptLocal && (value.value_type == RangerNodeType.VRef)) {
-          wr.out(".clone()" false)
+          this.rustOutClone(wr)
         }
         if ((rhs_is_optional_field && ((local_needs_rc_wrap && eff_optional) == false)) && (keepOptLocal == false)) {
           ; Clone before unwrap for object types to avoid move issues
@@ -3582,7 +3667,7 @@ class RangerRustClassWriter {
               if (this.rustSliceRefRead(value)) {
                 wr.out(".to_vec()" false)
               } {
-                wr.out(".clone()" false)
+                this.rustOutClone(wr)
               }
             }
           }
@@ -4049,14 +4134,14 @@ class RangerRustClassWriter {
           if (this.rustStrRefRead(item)) {
             wr.out(".to_string()" false)
           } {
-            wr.out(".clone()" false)
+            this.rustOutClone(wr)
           }
           alCloned = true
         }
       }
       if (alCloned == false) {
         if (this.rustValueIsBorrowedHandle(item ctx)) {
-          wr.out(".clone()" false)
+          this.rustOutClone(wr)
         }
       }
     })

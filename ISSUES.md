@@ -4471,3 +4471,34 @@ than copied when the callee cannot reach it (`compiler/alias/FieldReach.rgr`).
 ### Status
 
 Fixed (January 2027) for locals. Gated by `tests/collection-alias.test.ts`.
+
+## Issue #108: faults found by building one SQL engine for every target
+
+[terotests/Taulu](https://github.com/terotests/Taulu) is one engine written in
+`.rgr` and in strict `.rs` and built for seven targets against SQLite's answers.
+
+### Reproduction
+
+`tests/fixtures/target_parity/`:
+
+- `place.rs`, `tables.rs`: `self.tables[t].idx[c].insert(k, v)`, a map inside a
+  `Vec`, wrote to a copy on C++ and PHP. Nothing was said.
+- `names.rgr`: `-7 % 4` was 1 on Python and Dart; a method named `func` did not
+  compile on Rust; a local read only by an unused local did not compile on Go;
+  `continue` in a Scala `for` loop.
+- `native_import.rs`: a `ranger::native!` arm could not ask for an import.
+- `copies.rgr`: reference-count and string copies the program did not ask for.
+
+### Still open
+
+- Rust: `for list c:T i` over a list of a class held by value clones each
+  element.
+- Rust: an overriding method family whose method is named `forEach` is taken
+  for one that does not write (E0596).
+- The `.rgr` form makes a heap object of every small class value. On C++ and
+  Rust about 45 % of that engine's time is `malloc`/`free`;
+  `-native-fast-alloc` (and `-cpp-single-thread` on C++) takes most of it away.
+
+### Status
+
+Fixed (January 2027) except as listed. Gated by `tests/target-parity.test.ts`.

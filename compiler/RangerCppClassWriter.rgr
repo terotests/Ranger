@@ -1825,6 +1825,11 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
             placeRef = true
           }
         }
+        ; …and of a collection that is an element of another one: the element,
+        ; not a copy of it
+        if ((pnn.hasFlag("place")) && ((array_length node.children) > 2) && ((pnn.value_type == RangerNodeType.Array) || (pnn.value_type == RangerNodeType.Hash)) && ((pnn.hasFlag("optional")) == false)) {
+          placeRef = true
+        }
       }
       ; `def s@(borrow):string x` (the Rust lowering's `let s: &str = x`),
       ; never assigned again: a const reference, not a copy of the text
@@ -2312,6 +2317,29 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
     wr.out("}" true)
   }
 
+  ; `expr cmd "literal"` as a comparison of two SIZED string_views; false (and
+  ; nothing written) when the literal is not plain ASCII.
+  fn cppWriteLiteralCompare:boolean (cmd:string exprN:CodeNode litN:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
+    def svLen:int (strlen litN.string_value)
+    def svI:int 0
+    while (svI < svLen) {
+      if ((charAt litN.string_value svI) > 126) {
+        return false
+      }
+      svI = (svI + 1)
+    }
+    wr.out("(std::string_view(" false)
+    ctx.setInExpr()
+    this.WalkNode(exprN ctx wr)
+    ctx.unsetInExpr()
+    ; EncodeString alone leaves ??= intact; escape trigraphs so Apple
+    ; clang does not warn (-Wtrigraphs). Length is still svLen bytes.
+    def svEsc:string (this.escapeCppTrigraphs((this.EncodeString(litN ctx wr))))
+    wr.out((((") " + cmd) + " std::string_view(\"") + svEsc) false)
+    wr.out((("\", " + svLen) + "))") false)
+    return true
+  }
+
   fn CustomOperator:void (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
 
     def fc:CodeNode (node.getFirst())
@@ -2370,25 +2398,7 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
           svLitN = lc
           svExprN = cmpR
         }
-        def svAscii:boolean true
-        def svLen:int (strlen svLitN.string_value)
-        def svI:int 0
-        while (svI < svLen) {
-          if ((charAt svLitN.string_value svI) > 126) {
-            svAscii = false
-          }
-          svI = (svI + 1)
-        }
-        if svAscii {
-          wr.out("(std::string_view(" false)
-          ctx.setInExpr()
-          this.WalkNode(svExprN ctx wr)
-          ctx.unsetInExpr()
-          ; EncodeString alone leaves ??= intact; escape trigraphs so Apple
-          ; clang does not warn (-Wtrigraphs). Length is still svLen bytes.
-          def svEsc:string (this.escapeCppTrigraphs((this.EncodeString(svLitN ctx wr))))
-          wr.out((((") " + cmd) + " std::string_view(\"") + svEsc) false)
-          wr.out((("\", " + svLen) + "))") false)
+        if (this.cppWriteLiteralCompare(cmd svExprN svLitN ctx wr)) {
           return
         }
       }
@@ -2444,10 +2454,21 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
         } {
           def caseValue (ch.getSecond())
           def caseBlock (ch.getThird())
+          ; a string case compares against the literal in place: building a
+          ; std::string for every case tried allocates for the longer ones
+          def litCase:boolean false
+          if (caseValue.value_type == RangerNodeType.String) {
+            litCase = (caseValue.expression == false)
+          }
           wr.out("if( " false)
-          this.WalkNode( condition ctx wr )
-          wr.out(" == " false)
-          this.WalkNode( caseValue ctx wr )
+          if litCase {
+            litCase = (this.cppWriteLiteralCompare("==" condition caseValue ctx wr))
+          }
+          if (litCase == false) {
+            this.WalkNode( condition ctx wr )
+            wr.out(" == " false)
+            this.WalkNode( caseValue ctx wr )
+          }
           wr.out(") {" true)
           wr.indent(1)
           if b_has_default {
@@ -3136,22 +3157,13 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
     if (arg.ownership_resolved == false) {
       return false
     }
-    ; `borrowed` is the obvious case. `moved`/`shared` also qualify when every
-    ; escape is a RETURN: the writer copies the handle at the return statement,
-    ; and the caller's argument is alive for the whole call, so nothing outlives
-    ; the reference. Taking such a parameter by value does not avoid a
-    ; reference-count operation — it adds one to EVERY call, including the calls
-    ; that never reach the returning path. Measured: by value 56.7 ms against
-    ; 14.2 ms for `const&` on the engine's argument-passing shape.
-    ; A store into a field or a collection still forces by value.
-    if (arg.ownership_kind != 2) {
-      if (((arg.ownership_kind == 3) || (arg.ownership_kind == 4)) == false) {
-        return false
-      }
-      if (arg.escape_return_only == false) {
-        return false
-      }
-    }
+    ; Every resolved kind qualifies, also a parameter that is stored or handed
+    ; to a callee that stores it: this writer never moves out of a parameter,
+    ; so the store copies the handle either way, and by value adds a second
+    ; copy to EVERY call, including those that never reach the store (an
+    ; evaluator that passes its scope down every node). The caller's argument
+    ; is alive for the whole call. Measured: by value 56.7 ms against 14.2 ms
+    ; for `const&` on the engine's argument-passing shape.
     if (arg.set_cnt > 0) {
       return false
     }

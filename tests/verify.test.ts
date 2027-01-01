@@ -17,6 +17,7 @@
 import { describe, it, expect } from "vitest";
 import * as fs from "fs";
 import * as path from "path";
+import { cargoDepFlags } from "./helpers/cargo-deps";
 import { execSync, spawnSync } from "child_process";
 
 const ROOT = path.resolve(__dirname, "..");
@@ -135,8 +136,7 @@ describe("-verify", () => {
         "2021",
         "--extern",
         `ranger=${path.join(dbg, "libranger.rlib")}`,
-        "-L",
-        `dependency=${path.join(dbg, "deps")}`,
+        ...cargoDepFlags(dbg),
         "-o",
         bin,
         SPEC_RS,

@@ -1,0 +1,101 @@
+// ============================================================================
+// target-parity.test.ts — faults found by writing one SQL engine in Ranger and
+// building it for every target (ISSUES.md #108), each against what es6 prints.
+// ============================================================================
+import { describe, it, expect } from "vitest";
+import * as fs from "fs";
+import * as path from "path";
+import { execSync, spawnSync } from "child_process";
+
+const ROOT = path.resolve(__dirname, "..");
+const FIX = "tests/fixtures/target_parity";
+const OUT = path.join(ROOT, "tests", ".output", "target-parity");
+
+function has(cmd: string): boolean {
+  try {
+    execSync(cmd, { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function run(cmd: string, args: string[]) {
+  const r = spawnSync(cmd, args, { cwd: ROOT, encoding: "utf8", timeout: 180000 });
+  return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? ""), stdout: r.stdout ?? "" };
+}
+
+const EXT: Record<string, string> = { es6: "js", rust: "rs", go: "go", cpp: "cpp", python: "py", php: "php", dart: "dart", scala: "scala" };
+const TOOL: Record<string, string> = {
+  rust: "rustc --version",
+  go: "go version",
+  cpp: "g++ --version",
+  python: "python3 --version",
+  php: "php --version",
+};
+
+function write(src: string, lang: string): string {
+  const name = path.basename(src).replace(/\W/g, "_");
+  const dir = path.join(OUT, name, lang);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const file = `main.${EXT[lang]}`;
+  const c = run("node", ["dist/rgrc.js", `-l=${lang}`, `${FIX}/${src}`, "-nodecli", `-d=${path.relative(ROOT, dir)}`, `-o=${file}`]);
+  expect(c.status === 0 && !c.out.includes("[FAIL]"), c.out).toBe(true);
+  return path.join(dir, file);
+}
+
+function printed(src: string, lang: string): string {
+  const file = write(src, lang);
+  const bin = path.join(path.dirname(file), "main.bin");
+  if (lang === "es6") return run("node", [file]).stdout;
+  if (lang === "python") return run("python3", [file]).stdout;
+  if (lang === "php") return run("php", ["-d", "xdebug.mode=off", file]).stdout;
+  const b =
+    lang === "rust"
+      ? run("rustc", ["--edition", "2021", "-A", "warnings", "-o", bin, file])
+      : lang === "go"
+        ? run("go", ["build", "-o", bin, file])
+        : run("g++", ["-std=c++17", "-w", "-o", bin, file]);
+  expect(b.status, b.out).toBe(0);
+  return run(bin, []).stdout;
+}
+
+const CASES: [string, string[], string][] = [
+  // a write to a map, list or set that is an element of a Vec lands there
+  ["place.rs", ["go", "cpp", "php", "python"], "3 4 9\n7\ntrue\n2\n26\n1 4\n"],
+  ["tables.rs", ["go", "cpp", "php", "python"], "true false\n2\n2\nfalse\n"],
+  // `go_import:` / `cpp_import:` arms of ranger::native!
+  ["native_import.rs", ["go", "cpp"], "one\ntwo\n"],
+  ["names.rgr", ["rust", "go", "cpp", "php", "python"], "2\n3\n5\nx\nz\n3\n-1\n-3\n3\n-3\n"],
+  ["copies.rgr", ["rust", "go", "cpp", "php", "python"], "20\ns1s2\ntwo:3 two:3\n2\nn10\n"],
+];
+
+describe("one program, the same answer on every target", () => {
+  for (const [src, langs, expected] of CASES) {
+    it(`${src}: es6`, () => expect(printed(src, "es6")).toBe(expected), 60000);
+    for (const lang of langs) {
+      it.skipIf(!has(TOOL[lang]))(`${src}: ${lang}`, () => expect(printed(src, lang)).toBe(expected), 180000);
+    }
+  }
+
+  it("dart and scala: % and continue", () => {
+    expect(fs.readFileSync(write("names.rgr", "dart"), "utf8")).toContain(".remainder(");
+    expect(fs.readFileSync(write("names.rgr", "scala"), "utf8")).toContain("__continue__.breakable");
+  });
+});
+
+describe("no copies the program did not ask for", () => {
+  it("C++: a scope handed down is const&, a string case compares in place", () => {
+    const code = fs.readFileSync(write("copies.rgr", "cpp"), "utf8");
+    expect(code).toMatch(/Ev::eval\( int depth , const std::shared_ptr<Env>& env \)/);
+    expect(code).toContain('std::string_view("a_rather_long_keyword_one", 25)');
+  });
+
+  it("Rust: a value made in the function moves out", () => {
+    const code = fs.readFileSync(write("copies.rgr", "rust"), "utf8");
+    expect(code).not.toMatch(/\bout\.clone\(\)/);
+    expect(code).not.toMatch(/\.clone\(\)\.clone\(\)/);
+    expect(code).not.toMatch(/format!\([^\n]*\)\.clone\(\)/);
+  });
+});

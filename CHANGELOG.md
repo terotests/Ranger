@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.3.0]
+
+Everything below up to 4.1.0 has collected since that release; part of it was
+already in 4.2.0, which was published without a heading of its own.
+
 ### Added
 
 - **`-check -incremental`: leave out the bodies of unchanged files.** A
@@ -39,8 +44,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   out. rg_core (4 785 lines) checks in 1.2 s against 1.5 s for a full es6
   build, `compiler/Compiler.rgr` in 5.8 s against 7.2 s.
 
+### Changed
+
+- **C++: an object parameter is `const std::shared_ptr<T>&` also when the
+  callee stores it** or hands it on to one that does; only a parameter that
+  is assigned stays by value. A string `switch` case compares with a
+  `string_view` instead of building a `std::string` per case.
+- **Rust: a value made in the function is moved out by `return`.** A local,
+  a call result, `new` or a formatted string was cloned on the way out (a
+  whole `Vec` for a list), and `.clone().clone()` is written once. A SQL
+  engine runs 2-7 % faster, and 2-16 % with the C++ change above on C++.
+- **`ranger::native!`: `<target>_import: "…"` arms** name the packages or
+  headers an arm needs (`go_import: "os"`, `cpp_import: "<fstream>"`).
+
 ### Fixed
 
+- **Rust front-end: a write to a map, set or list inside a `Vec` lands
+  there** on C++, PHP and Swift; it went to a copy (ISSUES.md #108).
+- **Python, Dart: `%` of a negative number keeps the sign of the left side**,
+  as on the other targets.
+- **Rust: a method may be called `func`** (or another word the compiler
+  renames); calls and declaration now agree.
+- **Go: a local that only an unused local reads compiles** ("declared and
+  not used").
+- **Scala: `continue` in a `for` loop.**
 - **Rust: an object handed to a parameter the callee mutates takes `&mut`.**
   The callee's signature said `c: &mut Ctr`, but a method call wrote `&c` and
   the local stayed `let c`, so rustc refused both (E0308, E0596).
