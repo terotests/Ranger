@@ -61,6 +61,18 @@ follow them exactly.
 - [ ] It is a **new** branch/PR, not a push to an already-merged one.
 - [ ] `git log origin/master..HEAD` shows only the commits you intend to land.
 
+## Releasing to npm
+
+- In one PR: raise `version` in `package.json` (and `package-lock.json`), and
+  rename `## [Unreleased]` in `CHANGELOG.md` to `## [x.y.z]` with a new empty
+  `## [Unreleased]` above it.
+- Never write a version number at the top of `README.md`. npm shows the
+  README that was in the published package and it cannot be changed
+  afterwards; the badge there reads the version from npm.
+- Publishing a GitHub release (or running `publish.yml` by hand) publishes
+  through npm trusted publishing, no token. `scripts/smoke-package.mjs` stops
+  it when the README or the changelog breaks the two rules above.
+
 ## Building and running the compiler
 
 - The compiler is **`dist/rgrc.js`**, and it is committed. `npm run compile`

@@ -1,6 +1,6 @@
 # Ranger cross language compiler
 
-**Version 4.0.1** | Status: `experimental`
+[![npm version](https://img.shields.io/npm/v/ranger-compiler?label=version)](https://www.npmjs.com/package/ranger-compiler) | Status: `experimental`
 
 **Licensing:** Ranger-authored compiler and language sources are MIT licensed,
 unless a file says otherwise. Ranger-authored applications and technology

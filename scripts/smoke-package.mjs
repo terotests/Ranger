@@ -9,13 +9,24 @@ import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
 const dir = mkdtempSync(join(tmpdir(), "ranger-pack-"));
+const text = (name) => readFileSync(join(root, name), "utf8");
+const version = JSON.parse(text("package.json")).version;
+
+// npm shows the README that was in the package, for good: it names no version
+// of its own (the badge reads npm), and the changelog has this release.
+if (/^\W*version\W+\d+\.\d+/im.test(text("README.md").slice(0, 2000))) {
+  throw new Error("README.md states a version number; leave it to the npm badge");
+}
+if (!text("CHANGELOG.md").includes(`\n## [${version}]`)) {
+  throw new Error(`CHANGELOG.md has no "## [${version}]" heading`);
+}
+
 const run = (cmd, cwd) => execSync(cmd, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
 try {
   run(`npm pack --pack-destination "${dir}"`, root);
   const tarball = readdirSync(dir).find((f) => f.endsWith(".tgz"));
   writeFileSync(join(dir, "package.json"), '{"private":true}');
   run(`npm install --omit=optional --no-audit --no-fund "./${tarball}"`, dir);
-  const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
   const installed = JSON.parse(readFileSync(join(dir, "node_modules/ranger-compiler/package.json"), "utf8")).version;
   if (installed !== version) throw new Error(`packed ${installed}, expected ${version}`);
   run(`node -e "require('ranger-compiler')"`, dir);
