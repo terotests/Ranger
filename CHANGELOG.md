@@ -9,6 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`-check -incremental`: leave out the bodies of unchanged files.** A
+  cache in the output directory (`.<name>.check`) keeps each source file's
+  hash, the hash of its text without function bodies, and whether the last
+  check found an error in it. While no declaration, file, flag or target
+  changed, the bodies of unchanged clean files are not walked
+  (`compiler/check/CheckCache.rgr`). Generic instances are always walked;
+  C++, Rust, Swift and Go walk everything. `compiler/Compiler.rgr` after a
+  body edit checks in 2.0 s against 5.8 s.
+- **`npm run test:changed`** runs only the vitest files a change can reach
+  (`scripts/test-changed.mjs`).
+- **`lib/prop/RgProp.rgr`: property tests with shrinking.** `Prop.check`
+  runs a property over generated values (`PropGen.ints`, `listOf`, `text`,
+  `tuple2`, `tuple3`) and shrinks a failing value to the smallest one that
+  still fails. Its own seeded RNG gives the same cases and report on es6,
+  Python, Go, C++ and Rust (`tests/prop-targets.test.ts`).
+- **`lib/prop/RgModel.rgr`: model checking of state machines.**
+  `Model.check(name init maxStates deadlocks next invariant)` walks every
+  reachable state breadth first and reports the shortest sequence of steps
+  to a state that breaks the invariant (or, with `deadlocks`, has no step).
+  `tests/native/model_demo.rgr`: Die Hard jugs, a look-then-take lock,
+  Peterson's lock (holds) and two locks taken in opposite order; same
+  report on all five targets.
+
 - **`-check`: check without writing.** The compiler parses, type checks and
   runs the analyses of the selected target (`-l=`), reports the errors and
   stops before any writer runs; no file is written and the exit status is 1
@@ -40,6 +63,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Go: a local that only an unused local reads compiles** ("declared and
   not used").
 - **Scala: `continue` in a `for` loop.**
+- **Rust: an object handed to a parameter the callee mutates takes `&mut`.**
+  The callee's signature said `c: &mut Ctr`, but a method call wrote `&c` and
+  the local stayed `let c`, so rustc refused both (E0308, E0596).
 - **Rust, C++: a local that names a collection is no longer a copy of it.**
   Writes through `def out:int_buffer c.samples` were lost without a message
   (ISSUES.md #107). Where a copy is kept because the path changes meaning in

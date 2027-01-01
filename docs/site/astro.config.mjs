@@ -107,6 +107,14 @@ export default defineConfig({
           ],
         },
         {
+          label: "Testing",
+          items: [
+            { label: "Check without an output file", slug: "testing/check" },
+            { label: "Property tests", slug: "testing/properties" },
+            { label: "Model checking", slug: "testing/models" },
+          ],
+        },
+        {
           label: "Targets",
           items: [
             { label: "Target languages", slug: "targets/overview" },
@@ -133,6 +141,7 @@ export default defineConfig({
           items: [
             { label: "How to add to the reference", slug: "contributing/documentation" },
             { label: "Writing rules", slug: "contributing/writing-rules" },
+            { label: "Run the tests of a change", slug: "contributing/tests" },
           ],
         },
       ],

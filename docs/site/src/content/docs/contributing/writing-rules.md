@@ -37,7 +37,8 @@ optional, class, record, function, lambda, block, statement, expression,
 argument, parameter, array, hash, buffer, string, integer, node, playground,
 repository, release, flag, annotation, plugin, polyfill, process, module,
 package, source file, output file, macro, singleton, license, MIT, AGPL,
-Gallery, SPDX.
+Gallery, SPDX, cache, hash, property, property test, generator, shrinking,
+counterexample, model, state, invariant, deadlock, trace, seed.
 
 **Verbs:** compile, parse, generate, write, read, install, run, build, publish,
 deploy, cache.

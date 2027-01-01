@@ -1,0 +1,426 @@
+; SPDX-License-Identifier: MIT
+;
+; RgProp — property tests with shrinking, the same on every target.
+;
+; A property is a function that should answer true for every value a
+; generator makes. Prop.check makes `cases` values (small first, larger
+; later), and when one answers false it SHRINKS it: it tries smaller values of
+; the same shape (a number nearer zero, a list with fewer or smaller items, a
+; shorter text) and keeps any that still fails, until none does. The report
+; is that smallest failing value, which is usually the bug's own example:
+;
+;     def gen:PropGen (PropGen.listOf((PropGen.ints(-20 20)) 8))
+;     def r:PropResult (Prop.check("below seven" gen 200 1 (fn:boolean (v:PropValue) {
+;         for v.items it:PropValue i {
+;             if (it.num >= 7) {
+;                 return false
+;             }
+;         }
+;         return true
+;     })))
+;     print (Prop.report(r))     ; below seven: FAILED after 3 cases, smallest [7] …
+;
+; The random numbers are this file's own (three small multiplicative
+; generators, Wichmann-Hill), so a seed gives the same cases and the same
+; report on JavaScript, Python, Go, C++ and Rust. No product here passes
+; 2^31, so a 32-bit int is enough.
+;
+; A value is a small tree, PropValue: a number (`num`), a list (`items`), a
+; text (`text`) or a tuple (`items`, one per part). The property reads the
+; field its generator fills.
+
+class PropValue {
+  ; 0 number, 1 list, 2 text, 3 tuple
+  def kind:int 0
+  def num:int 0
+  def text:string ""
+  def items:[PropValue]
+
+  sfn ofNum:PropValue (n:int) {
+    def v:PropValue (new PropValue)
+    v.kind = 0
+    v.num = n
+    return v
+  }
+
+  sfn ofText:PropValue (t:string) {
+    def v:PropValue (new PropValue)
+    v.kind = 2
+    v.text = t
+    return v
+  }
+
+  sfn ofItems:PropValue (kind:int list:[PropValue]) {
+    def v:PropValue (new PropValue)
+    v.kind = kind
+    for list it:PropValue i {
+      push v.items it
+    }
+    return v
+  }
+
+  ; a tuple (kind 3) or list (kind 1) of numbers: `PropValue.ofNums(3 ([] _:int ( a b )))`
+  sfn ofNums:PropValue (kind:int ns:[int]) {
+    def v:PropValue (new PropValue)
+    v.kind = kind
+    for ns x:int i {
+      push v.items (PropValue.ofNum(x))
+    }
+    return v
+  }
+
+  ; the numbers of a list of numbers
+  fn nums:[int] () {
+    def out:[int]
+    for items it:PropValue i {
+      push out it.num
+    }
+    return out
+  }
+
+  ; part i of a tuple, item i of a list
+  fn at:PropValue (i:int) {
+    return (itemAt items i)
+  }
+
+  fn show:string () {
+    if (kind == 0) {
+      return (to_string num)
+    }
+    if (kind == 2) {
+      return (("\"" + text) + "\"")
+    }
+    def parts:[string]
+    for items it:PropValue i {
+      push parts (it.show())
+    }
+    if (kind == 3) {
+      return (("(" + (join parts ", ")) + ")")
+    }
+    return (("[" + (join parts ", ")) + "]")
+  }
+}
+
+class PropRng {
+  def s1:int 1
+  def s2:int 1
+  def s3:int 1
+
+  sfn seeded:PropRng (seed:int) {
+    def r:PropRng (new PropRng)
+    def s:int seed
+    if (s < 0) {
+      s = (0 - s)
+    }
+    r.s1 = ((s % 30268) + 1)
+    r.s2 = (((idiv s 30268) % 30306) + 1)
+    r.s3 = (((idiv s 917302) % 30322) + 1)
+    return r
+  }
+
+  ; 0 .. 999999999
+  fn next:int () {
+    s1 = ((s1 * 171) % 30269)
+    s2 = ((s2 * 172) % 30307)
+    s3 = ((s3 * 170) % 30323)
+    return ((((s1 * 30000) % 1000000007) + ((s2 * 33) + s3)) % 1000000000)
+  }
+
+  ; 0 .. n-1
+  fn below:int (n:int) {
+    if (n <= 1) {
+      return 0
+    }
+    return ((this.next()) % n)
+  }
+}
+
+class PropGen {
+  ; 0 numbers lo..hi, 1 list, 2 text, 3 tuple
+  def kind:int 0
+  def lo:int 0
+  def hi:int 0
+  def maxLen:int 0
+  def alphabet:string ""
+  def parts:[PropGen]
+
+  ; whole numbers lo..hi; they shrink toward 0 (or the end of the range nearer it)
+  sfn ints:PropGen (lo:int hi:int) {
+    def g:PropGen (new PropGen)
+    g.kind = 0
+    g.lo = lo
+    g.hi = hi
+    return g
+  }
+
+  ; lists of 0..maxLen values of `elem`
+  sfn listOf:PropGen (elem:PropGen maxLen:int) {
+    def g:PropGen (new PropGen)
+    g.kind = 1
+    g.maxLen = maxLen
+    push g.parts elem
+    return g
+  }
+
+  ; texts of 0..maxLen characters of `alphabet` (ASCII); they shrink toward
+  ; shorter texts of the alphabet's first character
+  sfn text:PropGen (alphabet:string maxLen:int) {
+    def g:PropGen (new PropGen)
+    g.kind = 2
+    g.alphabet = alphabet
+    g.maxLen = maxLen
+    return g
+  }
+
+  sfn tuple2:PropGen (a:PropGen b:PropGen) {
+    def g:PropGen (new PropGen)
+    g.kind = 3
+    push g.parts a
+    push g.parts b
+    return g
+  }
+
+  sfn tuple3:PropGen (a:PropGen b:PropGen c:PropGen) {
+    def g:PropGen (PropGen.tuple2(a b))
+    push g.parts c
+    return g
+  }
+
+  fn target:int () {
+    if ((lo <= 0) && (hi >= 0)) {
+      return 0
+    }
+    if (lo > 0) {
+      return lo
+    }
+    return hi
+  }
+
+  ; a value; `size` 0..100 limits how far from the smallest values it reaches
+  fn make:PropValue (rng:PropRng size:int) {
+    if (kind == 0) {
+      def t:int (this.target())
+      def up:int (idiv ((hi - t) * size) 100)
+      def down:int (idiv ((t - lo) * size) 100)
+      def pick:int (rng.below(((up + down) + 1)))
+      return (PropValue.ofNum(((t - down) + pick)))
+    }
+    if (kind == 1) {
+      def most:int (idiv ((maxLen * size) + 99) 100)
+      def n:int (rng.below((most + 1)))
+      def elem:PropGen (itemAt parts 0)
+      def list:[PropValue]
+      def i:int 0
+      while (i < n) {
+        push list (elem.make(rng size))
+        i = i + 1
+      }
+      return (PropValue.ofItems(1 list))
+    }
+    if (kind == 2) {
+      def most:int (idiv ((maxLen * size) + 99) 100)
+      def n:int (rng.below((most + 1)))
+      def chars:[string]
+      def i:int 0
+      while (i < n) {
+        def at:int (rng.below((strlen alphabet)))
+        push chars (substring alphabet at (at + 1))
+        i = i + 1
+      }
+      return (PropValue.ofText((join chars "")))
+    }
+    def list:[PropValue]
+    for parts g:PropGen i {
+      push list (g.make(rng size))
+    }
+    return (PropValue.ofItems(3 list))
+  }
+
+  ; smaller values of the same shape, the most promising first
+  fn shrinks:[PropValue] (v:PropValue) {
+    def out:[PropValue]
+    if (kind == 0) {
+      def t:int (this.target())
+      if (v.num != t) {
+        push out (PropValue.ofNum(t))
+        def d:int (v.num - t)
+        def step:int (idiv d 2)
+        while (step != 0) {
+          push out (PropValue.ofNum((v.num - step)))
+          step = (idiv step 2)
+        }
+        if (d > 0) {
+          push out (PropValue.ofNum((v.num - 1)))
+        } {
+          push out (PropValue.ofNum((v.num + 1)))
+        }
+      }
+      return out
+    }
+    if (kind == 2) {
+      def n:int (strlen v.text)
+      ; drop a half, then one character
+      if (n > 1) {
+        push out (PropValue.ofText((substring v.text 0 (idiv n 2))))
+        push out (PropValue.ofText((substring v.text (idiv n 2) n)))
+      }
+      def i:int 0
+      while (i < n) {
+        push out (PropValue.ofText(((substring v.text 0 i) + (substring v.text (i + 1) n))))
+        i = i + 1
+      }
+      ; then one character made the alphabet's first
+      def first:string (substring alphabet 0 1)
+      i = 0
+      while (i < n) {
+        def ch:string (substring v.text i (i + 1))
+        if (ch != first) {
+          push out (PropValue.ofText((((substring v.text 0 i) + first) + (substring v.text (i + 1) n))))
+        }
+        i = i + 1
+      }
+      return out
+    }
+    if (kind == 1) {
+      def n:int (array_length v.items)
+      ; drop a half
+      if (n > 1) {
+        def half:int (idiv n 2)
+        def front:[PropValue]
+        def back:[PropValue]
+        def j:int 0
+        while (j < n) {
+          if (j < half) {
+            push front (itemAt v.items j)
+          } {
+            push back (itemAt v.items j)
+          }
+          j = j + 1
+        }
+        push out (PropValue.ofItems(1 front))
+        push out (PropValue.ofItems(1 back))
+      }
+      ; drop one item
+      def i:int 0
+      while (i < n) {
+        def rest:[PropValue]
+        def k:int 0
+        while (k < n) {
+          if (k != i) {
+            push rest (itemAt v.items k)
+          }
+          k = k + 1
+        }
+        push out (PropValue.ofItems(1 rest))
+        i = i + 1
+      }
+      ; shrink one item
+      def elem:PropGen (itemAt parts 0)
+      i = 0
+      while (i < n) {
+        def smaller:[PropValue] (elem.shrinks((itemAt v.items i)))
+        for smaller s:PropValue si {
+          push out (PropValue.ofItems(1 (PropGen.replaced(v.items i s))))
+        }
+        i = i + 1
+      }
+      return out
+    }
+    ; a tuple: shrink one part
+    def pi:int 0
+    while (pi < (array_length parts)) {
+      def g:PropGen (itemAt parts pi)
+      def smaller:[PropValue] (g.shrinks((itemAt v.items pi)))
+      for smaller s:PropValue si {
+        push out (PropValue.ofItems(3 (PropGen.replaced(v.items pi s))))
+      }
+      pi = pi + 1
+    }
+    return out
+  }
+
+  sfn replaced:[PropValue] (list:[PropValue] at:int value:PropValue) {
+    def out:[PropValue]
+    for list it:PropValue i {
+      if (i == at) {
+        push out value
+      } {
+        push out it
+      }
+    }
+    return out
+  }
+}
+
+class PropResult {
+  def name:string ""
+  def ok:boolean true
+  ; cases run until the first failure (all of them when ok)
+  def cases:int 0
+  def seed:int 0
+  def original:string ""
+  def smallest:string ""
+  def smallestValue@(optional):PropValue
+  def shrinkSteps:int 0
+}
+
+class Prop {
+  ; At most this many smaller values are kept on the way down.
+  sfn maxShrinkSteps:int () {
+    return 1000
+  }
+
+  sfn check:PropResult (name:string gen:PropGen cases:int seed:int prop:(_:boolean (v:PropValue))) {
+    def res:PropResult (new PropResult)
+    res.name = name
+    res.seed = seed
+    def rng:PropRng (PropRng.seeded(seed))
+    def i:int 0
+    while (i < cases) {
+      def size:int 100
+      if (cases > 1) {
+        size = (idiv (i * 100) (cases - 1))
+      }
+      def v:PropValue (gen.make(rng size))
+      res.cases = (i + 1)
+      def holds:boolean (prop(v))
+      if (false == holds) {
+        res.ok = false
+        res.original = (v.show())
+        def cur:PropValue v
+        def steps:int 0
+        def improved:boolean true
+        while (improved && (steps < (Prop.maxShrinkSteps()))) {
+          improved = false
+          def cands:[PropValue] (gen.shrinks(cur))
+          def ci:int 0
+          while ((false == improved) && (ci < (array_length cands))) {
+            def cand:PropValue (itemAt cands ci)
+            def candHolds:boolean (prop(cand))
+            if (false == candHolds) {
+              cur = cand
+              steps = steps + 1
+              improved = true
+            }
+            ci = ci + 1
+          }
+        }
+        res.shrinkSteps = steps
+        res.smallest = (cur.show())
+        res.smallestValue = cur
+        return res
+      }
+      i = i + 1
+    }
+    return res
+  }
+
+  sfn report:string (r:PropResult) {
+    if (r.ok) {
+      return ((r.name + ": ok, ") + ((to_string r.cases) + " cases"))
+    }
+    def head:string ((r.name + ": FAILED after ") + ((to_string r.cases) + " cases"))
+    def tail:string ((", smallest " + r.smallest) + ((" (from " + r.original) + (((", " + (to_string r.shrinkSteps)) + " shrink steps, seed ") + ((to_string r.seed) + ")"))))
+    return (head + tail)
+  }
+}

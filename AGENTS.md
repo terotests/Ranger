@@ -95,6 +95,27 @@ follow them exactly.
   `ranger::native!(rust: expr, es6: "code {x}")`, `ranger::tree! { … }` and
   `#[ranger::serialize]` (`to_json` / `from_json`, JSON in
   `lib/rust/RsJson.rgr` and the prelude crate's `json.rs`, kept alike).
+- `rgrc x.rgr -check -incremental` is the fast loop while editing: it
+  writes nothing but a cache (`.<name>.check` in `-d`) and walks only the
+  bodies of changed files while no declaration changed
+  (`compiler/check/CheckCache.rgr`).
+- `npm run test:changed` runs only the vitest files a change can reach
+  (the branch's diff from `origin/master` plus uncommitted files): a changed
+  test file, the tests that name a changed fixture or script, the tests of a
+  target whose writer changed (`RangerRustClassWriter.rgr` → the files that
+  compile `-l=rust`). Any other compiler or `lib/` change runs the whole
+  suite. `--dry` prints the choice, `--base=<ref>` compares with another
+  ref. It warns when a changed `compiler/*.rgr` is newer than
+  `dist/rgrc.js`. Run the whole `npm test` before merging.
+- Property tests: `Import "prop/RgProp.rgr"`, then
+  `Prop.check(name gen cases seed (fn:boolean (v:PropValue) {…}))` and
+  `Prop.report(r)`. A failure is shrunk to its smallest value; a seed gives
+  the same report on every target (`tests/native/prop_demo.rgr`).
+- Model checking: `Import "prop/RgModel.rgr"`, then `Model.check(name
+  init maxStates deadlocks next invariant)`; `next` returns the steps
+  (`Model.step(name state)`) a state can take, states are `PropValue`s
+  (`PropValue.ofNums(3 ns)` for a tuple). The report is the shortest trace
+  to a failure (`tests/native/model_demo.rgr`).
 - `npm run selfhost:check:<target>` compiles the compiler for a target and
   runs that target's compiler or syntax check over it (`cpp`, `go`, `java`,
   `python`, `rust`, `llvm`, …).

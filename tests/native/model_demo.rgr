@@ -1,0 +1,178 @@
+; model_demo — lib/prop/RgModel.rgr on every target.
+;
+; Four models, one report line each. tests/model-targets.test.ts checks the
+; es6 lines (the shortest traces are known) and compares every other target
+; with es6 byte for byte.
+
+Import "prop/RgModel.rgr"
+
+class ModelDemo {
+
+  sfn st:PropValue (ns:[int]) {
+    return (PropValue.ofNums(3 ns))
+  }
+
+  sfn n:int (s:PropValue i:int) {
+    def p:PropValue (s.at(i))
+    return p.num
+  }
+
+  ; Die Hard: a 3 and a 5 litre jug; can we measure 4 litres?
+  sfn jugs:[ModelStep] (s:PropValue) {
+    def a:int (ModelDemo.n(s 0))
+    def b:int (ModelDemo.n(s 1))
+    def out:[ModelStep]
+    push out (Model.step("fill small" (ModelDemo.st(([] _:int ( 3 b ))))))
+    push out (Model.step("fill big" (ModelDemo.st(([] _:int ( a 5 ))))))
+    push out (Model.step("empty small" (ModelDemo.st(([] _:int ( 0 b ))))))
+    push out (Model.step("empty big" (ModelDemo.st(([] _:int ( a 0 ))))))
+    def toBig:int a
+    if ((5 - b) < toBig) {
+      toBig = (5 - b)
+    }
+    push out (Model.step("small into big" (ModelDemo.st(([] _:int ( (a - toBig) (b + toBig) ))))))
+    def toSmall:int b
+    if ((3 - a) < toSmall) {
+      toSmall = (3 - a)
+    }
+    push out (Model.step("big into small" (ModelDemo.st(([] _:int ( (a + toSmall) (b - toSmall) ))))))
+    return out
+  }
+
+  ; a lock that looks first and takes after: (pcA, pcB, flagA, flagB)
+  ; pc 0 idle, 1 saw the lock free, 2 inside
+  sfn naive:[ModelStep] (s:PropValue) {
+    def out:[ModelStep]
+    def pc:[int] ([] _:int ( (ModelDemo.n(s 0)) (ModelDemo.n(s 1)) ))
+    def fl:[int] ([] _:int ( (ModelDemo.n(s 2)) (ModelDemo.n(s 3)) ))
+    def names:[string] ([] _:string ( "A" "B" ))
+    def me:int 0
+    while (me < 2) {
+      def other:int (1 - me)
+      def p2:[int] ([] _:int ( (itemAt pc 0) (itemAt pc 1) ))
+      def f2:[int] ([] _:int ( (itemAt fl 0) (itemAt fl 1) ))
+      def what:string ""
+      def mine:int (itemAt pc me)
+      if (mine == 0) {
+        if ((itemAt fl other) == 0) {
+          set p2 me 1
+          what = " sees it free"
+        }
+      }
+      if (mine == 1) {
+        set p2 me 2
+        set f2 me 1
+        what = " takes it"
+      }
+      if (mine == 2) {
+        set p2 me 0
+        set f2 me 0
+        what = " leaves"
+      }
+      if ((strlen what) > 0) {
+        push out (Model.step(((itemAt names me) + what) (ModelDemo.st(([] _:int ( (itemAt p2 0) (itemAt p2 1) (itemAt f2 0) (itemAt f2 1) ))))))
+      }
+      me = me + 1
+    }
+    return out
+  }
+
+  ; Peterson's lock: (pcA, pcB, flagA, flagB, turn)
+  ; pc 0 idle, 1 flag set, 2 turn given, 3 inside
+  sfn peterson:[ModelStep] (s:PropValue) {
+    def out:[ModelStep]
+    def names:[string] ([] _:string ( "A" "B" ))
+    def me:int 0
+    while (me < 2) {
+      def other:int (1 - me)
+      def v:[int] ([] _:int ( (ModelDemo.n(s 0)) (ModelDemo.n(s 1)) (ModelDemo.n(s 2)) (ModelDemo.n(s 3)) (ModelDemo.n(s 4)) ))
+      def mine:int (itemAt v me)
+      def what:string ""
+      if (mine == 0) {
+        set v me 1
+        set v (2 + me) 1
+        what = " wants in"
+      }
+      if (mine == 1) {
+        set v me 2
+        set v 4 other
+        what = " gives the turn"
+      }
+      if (mine == 2) {
+        if (((itemAt v (2 + other)) == 0) || ((itemAt v 4) == me)) {
+          set v me 3
+          what = " goes in"
+        }
+      }
+      if (mine == 3) {
+        set v me 0
+        set v (2 + me) 0
+        what = " leaves"
+      }
+      if ((strlen what) > 0) {
+        push out (Model.step(((itemAt names me) + what) (ModelDemo.st(v))))
+      }
+      me = me + 1
+    }
+    return out
+  }
+
+  ; two locks taken in opposite order: (pcA, pcB, lock1, lock2)
+  ; a lock is 0 free, 1 A's, 2 B's; A takes 1 then 2, B takes 2 then 1
+  sfn twoLocks:[ModelStep] (s:PropValue) {
+    def out:[ModelStep]
+    def pa:int (ModelDemo.n(s 0))
+    def pb:int (ModelDemo.n(s 1))
+    def l1:int (ModelDemo.n(s 2))
+    def l2:int (ModelDemo.n(s 3))
+    if ((pa == 0) && (l1 == 0)) {
+      push out (Model.step("A takes lock 1" (ModelDemo.st(([] _:int ( 1 pb 1 l2 ))))))
+    }
+    if ((pa == 1) && (l2 == 0)) {
+      push out (Model.step("A takes lock 2" (ModelDemo.st(([] _:int ( 2 pb l1 1 ))))))
+    }
+    if (pa == 2) {
+      push out (Model.step("A lets go" (ModelDemo.st(([] _:int ( 0 pb 0 0 ))))))
+    }
+    if ((pb == 0) && (l2 == 0)) {
+      push out (Model.step("B takes lock 2" (ModelDemo.st(([] _:int ( pa 1 l1 2 ))))))
+    }
+    if ((pb == 1) && (l1 == 0)) {
+      push out (Model.step("B takes lock 1" (ModelDemo.st(([] _:int ( pa 2 2 l2 ))))))
+    }
+    if (pb == 2) {
+      push out (Model.step("B lets go" (ModelDemo.st(([] _:int ( pa 0 0 0 ))))))
+    }
+    return out
+  }
+
+  sfn main@(main):void () {
+    ; fails: the shortest way to 4 litres is 6 steps
+    print (Model.report((Model.check("die hard" (ModelDemo.st(([] _:int ( 0 0 )))) 1000 false (fn:[ModelStep] (s:PropValue) {
+      return (ModelDemo.jugs(s))
+    }) (fn:boolean (s:PropValue) {
+      return ((ModelDemo.n(s 1)) != 4)
+    })))))
+
+    ; fails: both see the lock free, both go in
+    print (Model.report((Model.check("look then take" (ModelDemo.st(([] _:int ( 0 0 0 0 )))) 1000 false (fn:[ModelStep] (s:PropValue) {
+      return (ModelDemo.naive(s))
+    }) (fn:boolean (s:PropValue) {
+      return (((ModelDemo.n(s 0)) != 2) || ((ModelDemo.n(s 1)) != 2))
+    })))))
+
+    ; holds: never both inside, never stuck
+    print (Model.report((Model.check("peterson" (ModelDemo.st(([] _:int ( 0 0 0 0 0 )))) 1000 true (fn:[ModelStep] (s:PropValue) {
+      return (ModelDemo.peterson(s))
+    }) (fn:boolean (s:PropValue) {
+      return (((ModelDemo.n(s 0)) != 3) || ((ModelDemo.n(s 1)) != 3))
+    })))))
+
+    ; fails: each holds the lock the other waits for
+    print (Model.report((Model.check("two locks" (ModelDemo.st(([] _:int ( 0 0 0 0 )))) 1000 true (fn:[ModelStep] (s:PropValue) {
+      return (ModelDemo.twoLocks(s))
+    }) (fn:boolean (s:PropValue) {
+      return true
+    })))))
+  }
+}
