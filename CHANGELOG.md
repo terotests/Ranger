@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.3.0]
+
+Everything below up to 4.1.0 has collected since that release; part of it was
+already in 4.2.0, which was published without a heading of its own.
+
 ### Added
 
 - **`-check -incremental`: leave out the bodies of unchanged files.** A
@@ -47,8 +52,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `string_view` instead of building a `std::string` per case.
 - **Rust: a value made in the function is moved out by `return`.** A local,
   a call result, `new` or a formatted string was cloned on the way out (a
-  whole `Vec` for a list), and `.clone().clone()` is written once. Together
-  with the C++ change a SQL engine runs 5-12 % faster.
+  whole `Vec` for a list), and `.clone().clone()` is written once. A SQL
+  engine runs 2-7 % faster, and 2-16 % with the C++ change above on C++.
 - **`ranger::native!`: `<target>_import: "…"` arms** name the packages or
   headers an arm needs (`go_import: "os"`, `cpp_import: "<fstream>"`).
 
