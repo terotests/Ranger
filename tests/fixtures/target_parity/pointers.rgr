@@ -1,0 +1,113 @@
+; Objects behind pointers on C++: shared, weak, in a hierarchy, in a cycle of
+; weak parents, replaced while in use, and a pointer to the object itself.
+; `-cpp-single-thread` writes its own pointer for the classes that have no
+; base and no subclass (rg_rc), the libstdc++ one for the others.
+class Leaf {
+  def name:string ""
+  def tags:[string]
+  def up@(weak):Branch
+  fn add:void (t:string) {
+    push tags t
+  }
+}
+
+class Branch {
+  def name:string ""
+  def leaves:[Leaf]
+  def last@(optional):Leaf
+  fn grow:Leaf (n:string) {
+    def l:Leaf (new Leaf)
+    l.name = n
+    l.up = this
+    push leaves l
+    last = l
+    return l
+  }
+  fn me:Branch () {
+    return this
+  }
+}
+
+class Shape {
+  def label:string "shape"
+  fn area:int () {
+    return 0
+  }
+}
+
+class Square {
+  Extends (Shape)
+  def side:int 2
+  fn area:int () {
+    return (side * side)
+  }
+}
+
+class Chain {
+  def n:int 0
+  def next@(optional):Chain
+}
+
+class Main {
+  static fn swap:string (b:Branch l:Leaf) {
+    b.last = (new Leaf)
+    clear b.leaves
+    return l.name
+  }
+  static fn main@(main):void () {
+    def b:Branch (new Branch)
+    b.name = "oak"
+    def a:Leaf (b.grow("a"))
+    a.add("green")
+    def same:Leaf (itemAt b.leaves 0)
+    same.add("small")
+    print ((a.name) + " " + (array_length a.tags))
+    if (!null? a.up) {
+      print ("up " + a.up.name)
+    }
+    def self:Branch (b.me())
+    self.name = "elm"
+    print b.name
+    def was:Leaf (unwrap b.last)
+    print (Main.swap(b was))
+    print ("left " + (array_length b.leaves) + " " + a.name)
+
+    def shapes:[Shape]
+    push shapes (new Shape)
+    def sq:Square (new Square)
+    sq.side = 5
+    push shapes sq
+    def total:int 0
+    for shapes s:Shape i {
+      total = (total + (s.area()))
+    }
+    print ("area " + total)
+
+    def head:Chain (new Chain)
+    def i:int 1
+    while (i < 1000) {
+      def c:Chain (new Chain)
+      c.n = i
+      c.next = head
+      head = c
+      i = (i + 1)
+    }
+    def sum:int 0
+    def cur@(optional):Chain head
+    while (!null? cur) {
+      def c:Chain (unwrap cur)
+      sum = (sum + c.n)
+      cur = c.next
+    }
+    print ("sum " + sum)
+    def byName:[string:Leaf]
+    set byName "a" a
+    def got@(optional):Leaf (get byName "a")
+    if (!null? got) {
+      got.add("seen")
+    }
+    print ("tags " + (join a.tags ","))
+    def none:[string]
+    print ("none [" + (join none ",") + "]")
+  }
+}

@@ -35851,6 +35851,12 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
     }
     return "std::make_shared<";
   };
+  cppInHierarchy (cl, ctx) {
+    if ( ((cl.is_inherited || cl.is_trait) || cl.is_interface) || cl.extends_classes.length > 0 ) {
+      return true;
+    }
+    return this.cppClassIfaceBases(cl, ctx).length > 0;
+  };
   cppEsft (inner) {
     if ( this.cpp_single_thread ) {
       return ("rg_esft<" + inner) + ">";
@@ -35866,20 +35872,95 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
     if ( this.cpp_single_thread == false ) {
       return;
     }
-    wr.out("// -cpp-single-thread: a shared_ptr whose reference count is NOT atomic.", true);
-    wr.out("// libstdc++ selects _S_atomic whenever the platform has threads, so a", true);
-    wr.out("// single-threaded program still pays a lock-prefixed increment on every", true);
-    wr.out("// pointer copy. _S_single is the same class, the same aliasing, the same", true);
-    wr.out("// one-allocation make -- with a plain integer counter.", true);
+    wr.out("// -cpp-single-thread: pointers whose reference count is a plain integer.", true);
+    wr.out("// A std::shared_ptr counts with atomic instructions wherever the platform", true);
+    wr.out("// has threads, and is two words wide. rg_rc is one word, with its counts", true);
+    wr.out("// just before the object. A class that takes part in inheritance", true);
+    wr.out("// (rg_plain is false) keeps the libstdc++ pointer, whose _S_single form", true);
+    wr.out("// is not atomic either: a base pointer need not point at the block.", true);
     wr.out("//", true);
     wr.out("// The trade this flag buys: a pointer copied ACROSS THREADS corrupts the", true);
     wr.out("// count silently rather than crashing. Opt-in for that reason.", true);
-    wr.out("template<class T> using rg_ptr = std::__shared_ptr<T, __gnu_cxx::_S_single>;", true);
-    wr.out("template<class T> using rg_weak_ptr = std::__weak_ptr<T, __gnu_cxx::_S_single>;", true);
-    wr.out("template<class T> using rg_esft = std::__enable_shared_from_this<T, __gnu_cxx::_S_single>;", true);
-    wr.out("template<class T, class... A> inline rg_ptr<T> rg_make(A&&... a) {", true);
-    wr.out("    return std::__allocate_shared<T, __gnu_cxx::_S_single>(std::allocator<T>(), std::forward<A>(a)...);", true);
-    wr.out("}", true);
+    wr.out("#include <cstddef>", true);
+    wr.out("#include <new>", true);
+    wr.out("#include <type_traits>", true);
+    wr.out("#include <utility>", true);
+    wr.out("template<class T> struct rg_plain : std::true_type {};", true);
+    wr.out("struct rg_counts { int strong; int weak; };", true);
+    wr.out("template<class T> class rg_rc {", true);
+    wr.out("  T* p = nullptr;", true);
+    wr.out("  template<class U> friend class rg_rc_weak;", true);
+    wr.out("  template<class U> friend struct rg_rc_self;", true);
+    wr.out("  static constexpr size_t gap() { return alignof(T) > sizeof(rg_counts) ? alignof(T) : sizeof(rg_counts); }", true);
+    wr.out("  static rg_counts* counts(T* q) { return (rg_counts*)((char*)q - sizeof(rg_counts)); }", true);
+    wr.out("  static void free_block(T* q) { ::operator delete((void*)((char*)q - gap())); }", true);
+    wr.out("  static inline void drop(T* q) { if (--counts(q)->strong == 0) { end(q); } }", true);
+    wr.out("#if defined(__GNUC__)", true);
+    wr.out("  __attribute__((noinline))", true);
+    wr.out("#endif", true);
+    wr.out("  static void end(T* q) { q->~T(); if (--counts(q)->weak == 0) { free_block(q); } }", true);
+    wr.out("  static rg_rc share(T* q) { counts(q)->strong++; rg_rc r; r.p = q; return r; }", true);
+    wr.out("  public :", true);
+    wr.out("  using element_type = T;", true);
+    wr.out("  rg_rc() noexcept {}", true);
+    wr.out("  rg_rc(std::nullptr_t) noexcept {}", true);
+    wr.out("  rg_rc(const rg_rc& o) noexcept : p(o.p) { if (p) { counts(p)->strong++; } }", true);
+    wr.out("  rg_rc(rg_rc&& o) noexcept : p(o.p) { o.p = nullptr; }", true);
+    wr.out("  rg_rc& operator=(const rg_rc& o) noexcept { T* was = p; if (o.p) { counts(o.p)->strong++; } p = o.p; if (was) { drop(was); } return *this; }", true);
+    wr.out("  rg_rc& operator=(rg_rc&& o) noexcept { if (this != &o) { T* was = p; p = o.p; o.p = nullptr; if (was) { drop(was); } } return *this; }", true);
+    wr.out("  ~rg_rc() { if (p) { drop(p); } }", true);
+    wr.out("  template<class... A> static rg_rc make(A&&... a) {", true);
+    wr.out("    static_assert(alignof(T) <= alignof(std::max_align_t), \"over-aligned class\");", true);
+    wr.out("    struct block { char* m; ~block() { if (m) { ::operator delete((void*)m); } } } b{ (char*)::operator new(gap() + sizeof(T)) };", true);
+    wr.out("    T* q = (T*)(b.m + gap());", true);
+    wr.out("    counts(q)->strong = 1; counts(q)->weak = 1;", true);
+    wr.out("    new ((void*)q) T(std::forward<A>(a)...);", true);
+    wr.out("    b.m = nullptr;", true);
+    wr.out("    rg_rc r; r.p = q; return r;", true);
+    wr.out("  }", true);
+    wr.out("  T* get() const noexcept { return p; }", true);
+    wr.out("  T* operator->() const noexcept { return p; }", true);
+    wr.out("  T& operator*() const noexcept { return *p; }", true);
+    wr.out("  explicit operator bool() const noexcept { return p != nullptr; }", true);
+    wr.out("  void reset() noexcept { *this = rg_rc(); }", true);
+    wr.out("  long use_count() const noexcept { return p ? counts(p)->strong : 0; }", true);
+    wr.out("  friend bool operator==(const rg_rc& a, const rg_rc& b) noexcept { return a.p == b.p; }", true);
+    wr.out("  friend bool operator!=(const rg_rc& a, const rg_rc& b) noexcept { return a.p != b.p; }", true);
+    wr.out("  friend bool operator==(const rg_rc& a, std::nullptr_t) noexcept { return a.p == nullptr; }", true);
+    wr.out("  friend bool operator!=(const rg_rc& a, std::nullptr_t) noexcept { return a.p != nullptr; }", true);
+    wr.out("  friend bool operator==(std::nullptr_t, const rg_rc& a) noexcept { return a.p == nullptr; }", true);
+    wr.out("  friend bool operator!=(std::nullptr_t, const rg_rc& a) noexcept { return a.p != nullptr; }", true);
+    wr.out("};", true);
+    wr.out("template<class T> class rg_rc_weak {", true);
+    wr.out("  T* p = nullptr;", true);
+    wr.out("  void take(T* q) noexcept { if (q) { rg_rc<T>::counts(q)->weak++; } T* was = p; p = q; if (was && --rg_rc<T>::counts(was)->weak == 0) { rg_rc<T>::free_block(was); } }", true);
+    wr.out("  public :", true);
+    wr.out("  rg_rc_weak() noexcept {}", true);
+    wr.out("  rg_rc_weak(const rg_rc<T>& s) noexcept { take(s.p); }", true);
+    wr.out("  rg_rc_weak(const rg_rc_weak& o) noexcept { take(o.p); }", true);
+    wr.out("  rg_rc_weak& operator=(const rg_rc<T>& s) noexcept { take(s.p); return *this; }", true);
+    wr.out("  rg_rc_weak& operator=(const rg_rc_weak& o) noexcept { take(o.p); return *this; }", true);
+    wr.out("  ~rg_rc_weak() { take(nullptr); }", true);
+    wr.out("  void reset() noexcept { take(nullptr); }", true);
+    wr.out("  bool expired() const noexcept { return p == nullptr || rg_rc<T>::counts(p)->strong == 0; }", true);
+    wr.out("  rg_rc<T> lock() const noexcept { return expired() ? rg_rc<T>() : rg_rc<T>::share(p); }", true);
+    wr.out("};", true);
+    wr.out("template<class T> struct rg_rc_self {", true);
+    wr.out("  rg_rc<T> shared_from_this() { return rg_rc<T>::share(static_cast<T*>(this)); }", true);
+    wr.out("};", true);
+    wr.out("template<class T, bool plain> struct rg_kind {", true);
+    wr.out("  using ptr = rg_rc<T>; using weak = rg_rc_weak<T>; using self = rg_rc_self<T>;", true);
+    wr.out("  template<class... A> static ptr make(A&&... a) { return ptr::make(std::forward<A>(a)...); }", true);
+    wr.out("};", true);
+    wr.out("template<class T> struct rg_kind<T, false> {", true);
+    wr.out("  using ptr = std::__shared_ptr<T, __gnu_cxx::_S_single>; using weak = std::__weak_ptr<T, __gnu_cxx::_S_single>;", true);
+    wr.out("  using self = std::__enable_shared_from_this<T, __gnu_cxx::_S_single>;", true);
+    wr.out("  template<class... A> static ptr make(A&&... a) { return std::__allocate_shared<T, __gnu_cxx::_S_single>(std::allocator<T>(), std::forward<A>(a)...); }", true);
+    wr.out("};", true);
+    wr.out("template<class T> using rg_ptr = typename rg_kind<T, rg_plain<T>::value>::ptr;", true);
+    wr.out("template<class T> using rg_weak_ptr = typename rg_kind<T, rg_plain<T>::value>::weak;", true);
+    wr.out("template<class T> using rg_esft = typename rg_kind<T, rg_plain<T>::value>::self;", true);
+    wr.out("template<class T, class... A> inline rg_ptr<T> rg_make(A&&... a) { return rg_kind<T, rg_plain<T>::value>::make(std::forward<A>(a)...); }", true);
   };
   lineEnding () {
     return ";";
@@ -39288,6 +39369,18 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
       wr.out("char **__g_argv;", true);
       this.CreateUnions(this.compiler.parser, ctx, wr.getTag("c++unions"));
       this.writeCppTraitInterfaces(ctx, wr.getTag("c++TraitDefs"));
+      if ( this.cpp_single_thread ) {
+        const fwd = wr.getTag("c++ClassDefs");
+        // Loop start
+        {
+          const __rg_list = Object.keys(this.cppTraits.ifaceTraits);
+          for ( let tni = 0; tni < __rg_list.length; tni++) {
+            var tn = __rg_list[tni];
+            fwd.out(("class " + tn) + ";", true);
+            fwd.out(("template<> struct rg_plain<" + tn) + "> : std::false_type {};", true);
+          }
+        }
+      }
       this.header_created = true;
     }
     const classWriter = orig_wr.getTag("c++ClassDefs");
@@ -39299,6 +39392,13 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
     const tplPrefix = this.cppTemplatePrefix(cl, ctx);
     const clRef = this.cppClassRef(cl, ctx);
     classWriter.out(((tplPrefix + "class ") + this.cppDeclName(cl)) + ";", true);
+    if ( this.cpp_single_thread && this.cppInHierarchy(cl, ctx) ) {
+      let specPrefix = tplPrefix;
+      if ( specPrefix.length == 0 ) {
+        specPrefix = "template<> ";
+      }
+      classWriter.out(((specPrefix + "struct rg_plain<") + clRef) + "> : std::false_type {};", true);
+    }
     this.writeClassHeader(node, ctx, headerWriter);
     wr.out((((tplPrefix + clRef) + "::") + this.cppDeclName(cl)) + "(", false);
     if ( cl.has_constructor ) {
@@ -39330,7 +39430,8 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
     wr.out("{", true);
     wr.indent(1);
     // Loop start
-    for ( const pvar of cl.variables) {
+    for ( let i_3 = 0; i_3 < cl.variables.length; i_3++) {
+      var pvar = cl.variables[i_3];
       const nn = pvar.node;
       if ( nn.children.length > 2 ) {
         const valueNode = nn.children[2];
@@ -39339,6 +39440,9 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
           if ( valueNode.string_value.length == 0 ) {
             skipDefaultInit = true;
           }
+        }
+        if ( (cl.name.startsWith("RsRes_") && pvar.name == "v") && valueNode.expression ) {
+          skipDefaultInit = true;
         }
         if ( skipDefaultInit == false ) {
           wr.out(("this->" + pvar.compiledName) + " = ", false);
@@ -81775,7 +81879,7 @@ class CLIConsole  {
     this.inputFile = "";
     this.outputFile = "";
     this.targetLanguage = "";
-    this.compilerVersion = "4.3.1";
+    this.compilerVersion = "4.3.2";
     this.useColors = ((typeof process !== "undefined" && process.stdout && process.stdout.isTTY) || false);
     this.startTime = Date.now();
   }

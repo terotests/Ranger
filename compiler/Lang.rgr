@@ -9498,14 +9498,17 @@ static String joinStrings(ArrayList<String> list, String delimiter)
 (create_polyfill "
 template <typename T>
 std::string join(const T& v, const std::string& delim) {
-    std::ostringstream s;
-    for (const auto& i : v) {
-        if (&i != &v[0]) {
-            s << delim;
-        }
-        s << i;
+    std::string s;
+    size_t n = 0;
+    for (const std::string& i : v) { n += i.size() + delim.size(); }
+    s.reserve(n);
+    bool first = true;
+    for (const std::string& i : v) {
+        if (!first) { s += delim; }
+        first = false;
+        s += i;
     }
-    return s.str();
+    return s;
 }   
     ") )  
 
