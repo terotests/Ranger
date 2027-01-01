@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **C++: fewer heap objects and copies.** A small class (up to six fields of
+  numbers, booleans and at most two strings, no methods) whose fields are
+  written only right after `new` is a C++ value instead of a `shared_ptr`
+  (`compiler/CppValueAnalysis.rgr`; `-strict-ownership` prints the choice and
+  the reason). A local that is only read is a `const T&` to the element, a
+  call copies its argument only when the callee may replace the place it came
+  from (`compiler/CppReadOnly.rgr`), a local's last use in `push` or `=` is a
+  `std::move`, and a string literal passed as `const std::string&` is built
+  once. `-native-fast-alloc` hands out pages by size class.
+
+### Fixed
+
+- **C++: `obj.method(list[i])` as a statement** passed a reference to the
+  element even when the method replaces that element, so the method read the
+  new value. It now keeps a copy, as calls in an expression did.
+
 ## [4.3.0]
 
 Everything below up to 4.1.0 has collected since that release; part of it was

@@ -33,5 +33,7 @@ fn main:void () {
     h.item = orig
     def viaField:string (h.use((unwrap h.item)))
     def viaLocal:string (h.use(orig))
+    ; written after it was stored, so Node is held through a pointer
+    orig.name = "orig2"
     print (viaField + " " + viaLocal)
 }

@@ -72,6 +72,28 @@ const CASES: [string, string[], string][] = [
   ["loops.rgr", ["rust", "go", "cpp", "php", "python"], "23988\n35982\n35982\n71964\na4000b4000x40003\n"],
   // PHP's loose `==`: '1e1' is '10', a key "12" is the int 12, objects by fields
   ["equal.rgr", ["rust", "go", "cpp", "php", "python"], "ne\nne\n0\n1\n1\nkey\nkey2\n0\nother\ntwo\nhas\ngood\n"],
+  // small objects that never change after they are made are C++ values
+  ["frozen.rgr", ["rust", "go", "cpp", "php", "python"], [
+    "sa text longer than the small string buffer",
+    "sa text longer than the small string buffer",
+    "replace sa text longer than the small string buffer",
+    "head sa text longer than the small string buffer",
+    "grown i7",
+    "two i7",
+    "i99",
+    "field 99",
+    "same",
+    "no best",
+    "best i8 was i7",
+    "5seen",
+    "two keys",
+    "one key",
+    "abc",
+    "sa value that does not fit in place 0 / a value that does not fit in place 0",
+    "sa value that does not fit in place 1 / a value that does not fit in place 1",
+    "sa value that does not fit in place 2 / a value that does not fit in place 2",
+    "3",
+  ].join("\n") + "\n"],
 ];
 
 describe("one program, the same answer on every target", () => {
@@ -93,6 +115,17 @@ describe("no copies the program did not ask for", () => {
     const code = fs.readFileSync(write("copies.rgr", "cpp"), "utf8");
     expect(code).toMatch(/Ev::eval\( int depth , const std::shared_ptr<Env>& env \)/);
     expect(code).toContain('std::string_view("a_rather_long_keyword_one", 25)');
+  });
+
+  it("C++: an unchanging small class is a value, read in place and moved", () => {
+    const code = fs.readFileSync(write("frozen.rgr", "cpp"), "utf8");
+    expect(code).toContain("std::vector<Val> vals;");
+    expect(code).toContain("std::vector<std::shared_ptr<Mark>> marks;");
+    expect(code).toContain("void put( const Val& v );");
+    // the callee replaces the element it was handed: that call keeps a copy
+    expect(code).toContain("b->replace(Val(b->vals.at(0)));");
+    expect(code).toContain("all.push_back( std::move(t)  );");
+    expect(code).toMatch(/static const std::string rg_str_\d+/);
   });
 
   it("Rust: a loop over objects held by value copies none of them", () => {

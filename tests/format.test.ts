@@ -153,7 +153,7 @@ describe("output formatter: call-receiver parentheses", () => {
   it.runIf(HAS_GXX)("drops them on C++ too, and the program still runs", () => {
     // C++ reaches its receiver through `->`, so it needs its own pattern.
     const on = compile(CHAINS, "cpp", "cpp", "chains_on");
-    expect(on).not.toMatch(/\([A-Za-z_$][A-Za-z0-9_$]*\)->/);
+    expect(on).not.toMatch(/(?<!\w)\([A-Za-z_$][A-Za-z0-9_$]*\)->/);
     const bin = path.join(OUT, "chains_on.bin");
     execFileSync("g++", ["-std=c++17", "-O0", "-o", bin,
                          path.join(OUT, "chains_on.cpp")]);

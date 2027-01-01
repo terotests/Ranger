@@ -213,6 +213,253 @@ class CppValueClassAnalysis {
     return reason
   }
 
+  ; --- frozen classes --------------------------------------------------------
+  ;
+  ; `def r:Value (new Value)`, `r.kind = 1`, `r.i = n`, `return r`: the object
+  ; is filled where it is made, before anything else can name it, and no field
+  ; of it is written again. Nobody can tell two references to such an object
+  ; from two copies of it (`identical` and `==` rule the class out), so it can
+  ; be a value however widely it is shared -- the sharing verdict asks whether
+  ; an object is aliased, and here aliasing has no effect.
+  ;
+  ; Only small objects qualify (numbers, booleans, chars, enums and at most two
+  ; strings): a copy then costs about what a count up and down does, and the
+  ; allocation, the count and the pointer to follow are gone.
+  def frozenName:string ""
+  def frozenWrites:[string:int]
+  def frozenReason:string ""
+
+  fn smallFrozenFields:boolean (cl:RangerAppClassDesc) {
+    def strings:int 0
+    def total:int 0
+    for cl.variables cv:RangerAppParamDesc cvi {
+      def nnOpt@(optional):CodeNode cv.nameNode
+      if (null? nnOpt) {
+        return false
+      }
+      def nn:CodeNode (unwrap nnOpt)
+      if ((((strlen nn.array_type) > 0) || ((strlen nn.key_type) > 0)) || (nn.hasFlag("optional"))) {
+        return false
+      }
+      total = (total + 1)
+      def tn:string nn.type_name
+      def ok:boolean false
+      if (tn == "string") {
+        strings = (strings + 1)
+        ok = true
+      }
+      if ((tn == "int") || (tn == "double") || (tn == "boolean") || (tn == "char")) {
+        ok = true
+      }
+      if (ok == false) {
+        return false
+      }
+    }
+    return ((total > 0) && (total <= 6) && (strings <= 2))
+  }
+
+  ; The class that owns the field a path ends in: `a.b.kind` -> the class of b.
+  fn pathOwner:string (node:CodeNode) {
+    def n:int (array_length node.nsp)
+    if ((n < 2) || (n != (array_length node.ns))) {
+      return ""
+    }
+    def owner:RangerAppParamDesc (itemAt node.nsp (n - 2))
+    if (null? owner.nameNode) {
+      return ""
+    }
+    def nn:CodeNode (unwrap owner.nameNode)
+    return nn.type_name
+  }
+
+  fn isFieldWrite:boolean (node:CodeNode) {
+    if (node.expression == false) {
+      return false
+    }
+    if ((array_length node.children) < 3) {
+      return false
+    }
+    def head:CodeNode (node.getFirst())
+    if (head.vref != "=") {
+      return false
+    }
+    return ((this.pathOwner((node.getSecond()))) == frozenName)
+  }
+
+  fn hasWriteThrough:boolean (node:CodeNode name:string) {
+    if (this.isFieldWrite(node)) {
+      def lhs:CodeNode (node.getSecond())
+      if (((array_length lhs.ns) == 2) && ((itemAt lhs.ns 0) == name)) {
+        return true
+      }
+    }
+    for node.children ch:CodeNode i {
+      if (this.hasWriteThrough(ch name)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  ; Is the name used as the object itself, not as `name.field`?
+  fn namesObject:boolean (node:CodeNode name:string) {
+    if (node.vref == name) {
+      return true
+    }
+    if node.hasFnCall {
+      def fc:CodeNode (node.getFirst())
+      if ((array_length fc.ns) > 0) {
+        if ((itemAt fc.ns 0) == name) {
+          return true
+        }
+      }
+    }
+    for node.children ch:CodeNode i {
+      if (this.namesObject(ch name)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  ; The writes in `block` after `def name (new C)` at idx, when they all come
+  ; before the first use of the object as a whole.
+  fn freshUntil:int (block:CodeNode idx:int name:string) {
+    def last:int idx
+    def i:int (idx + 1)
+    while (i < (array_length block.children)) {
+      if (this.hasWriteThrough((itemAt block.children i) name)) {
+        last = i
+      }
+      i = (i + 1)
+    }
+    i = (idx + 1)
+    while (i <= last) {
+      if (this.namesObject((itemAt block.children i) name)) {
+        return -1
+      }
+      i = (i + 1)
+    }
+    return last
+  }
+
+  ; Every write to a field of the class has to go through a fresh local.
+  ; `fresh` holds the names of those in scope.
+  fn scanFrozen:void (node:CodeNode fresh:[string]) {
+    if ((strlen frozenReason) > 0) {
+      return
+    }
+    if node.expression {
+      if ((array_length node.children) >= 3) {
+        def head:CodeNode (node.getFirst())
+        if ((head.vref == "identical") || (head.vref == "==") || (head.vref == "!=")) {
+          if ((this.nodeIsClassOf((node.getSecond()) frozenName)) || (this.nodeIsClassOf((node.getThird()) frozenName))) {
+            frozenReason = "compared as an object"
+            return
+          }
+        }
+      }
+      if (this.isFieldWrite(node)) {
+        def lhs:CodeNode (node.getSecond())
+        if (((array_length lhs.ns) != 2) || ((indexOf fresh (itemAt lhs.ns 0)) < 0)) {
+          frozenReason = ("written through " + lhs.vref)
+          return
+        }
+        def fname:string (itemAt lhs.ns 1)
+        def seen:int 0
+        if (has frozenWrites fname) {
+          seen = (unwrap (get frozenWrites fname))
+        }
+        set frozenWrites fname (seen + 1)
+      }
+    }
+    def inner:[string]
+    for fresh f:string fi {
+      push inner f
+    }
+    def i:int 0
+    while (i < (array_length node.children)) {
+      def ch:CodeNode (itemAt node.children i)
+      if (ch.expression && ((array_length ch.children) >= 2)) {
+        def dh:CodeNode (ch.getFirst())
+        if (dh.vref == "def") {
+          def nameNode:CodeNode (ch.getSecond())
+          ; the name now means this variable, whatever it meant outside
+          def at:int (indexOf inner nameNode.vref)
+          if (at >= 0) {
+            set_at inner at ""
+          }
+          if (nameNode.type_name == frozenName) {
+            if ((array_length ch.children) >= 3) {
+              def init:CodeNode (itemAt ch.children 2)
+              if (init.expression && ((array_length init.children) >= 2)) {
+                def ih:CodeNode (init.getFirst())
+                if ((ih.vref == "new") && (((init.getSecond()).vref) == frozenName)) {
+                  if ((this.freshUntil(node i nameNode.vref)) >= 0) {
+                    push inner nameNode.vref
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      this.scanFrozen(ch inner)
+      i = (i + 1)
+    }
+  }
+
+  fn scanFrozenFns:void (fns:[RangerAppFunctionDesc]) {
+    for fns m:RangerAppFunctionDesc mi {
+      if (!null? m.fnBody) {
+        def none:[string]
+        this.scanFrozen((unwrap m.fnBody) none)
+      }
+    }
+  }
+
+  ; "" when the class is frozen, else why not.
+  fn notFrozen:string (cl:RangerAppClassDesc ctx:RangerAppWriterContext) {
+    if ((this.smallFrozenFields(cl)) == false) {
+      return "not a few numbers and strings"
+    }
+    if (((array_length cl.methods) > 0) || (!null? cl.constructor_fn)) {
+      return "it has methods"
+    }
+    frozenName = cl.name
+    frozenReason = ""
+    def noWrites:[string:int]
+    frozenWrites = noWrites
+    def root:RangerAppWriterContext (ctx.getRoot())
+    for root.definedClasses ocl:RangerAppClassDesc oci {
+      this.scanFrozenFns(ocl.methods)
+      this.scanFrozenFns(ocl.static_methods)
+      if (!null? ocl.constructor_fn) {
+        def cf:RangerAppFunctionDesc (unwrap ocl.constructor_fn)
+        if (!null? cf.fnBody) {
+          def none:[string]
+          this.scanFrozen((unwrap cf.fnBody) none)
+        }
+      }
+    }
+    if ((strlen frozenReason) > 0) {
+      return frozenReason
+    }
+    ; the flow parser's own count of the writes to each field (a default
+    ; value is one of them): one this scan
+    ; did not see (a mutating operator, a path it could not type) rules it out
+    for cl.variables cv:RangerAppParamDesc cvi {
+      def seen:int 0
+      if (has frozenWrites cv.name) {
+        seen = (unwrap (get frozenWrites cv.name))
+      }
+      if (cv.set_cnt > (seen + cv.init_cnt)) {
+        return (("a write to " + cv.name) + " this pass cannot place")
+      }
+    }
+    return ""
+  }
+
   ; Why this class is not a C++ value, or "" when it is one.
   fn classReason:string (cl:RangerAppClassDesc ctx:RangerAppWriterContext) {
     if cl.is_system {
@@ -246,8 +493,13 @@ class CppValueClassAnalysis {
     ; A Rust Copy struct of scalars (@(copy)) is the other case: Rust copies
     ; it on every read from a place (RustLower writes the rs_clone()), so
     ; nothing can alias it, and its methods take `&self` as a value would.
+    def frozen:boolean false
     if ((cl.is_record == false) && (cl.is_copy == false)) {
-      return "not a record"
+      def nf:string (this.notFrozen(cl ctx))
+      if ((strlen nf) > 0) {
+        return ("not a record, and not frozen: " + nf)
+      }
+      frozen = true
     }
     ; inheritance in either direction needs a pointer for the vtable
     if ((array_length cl.extends_classes) > 0) {
@@ -274,12 +526,17 @@ class CppValueClassAnalysis {
     }
     ; the shared verdict: some object of this class is aliased and held, so the
     ; language's reference semantics need a pointer to hold them up
-    if (cl.rust_needs_ref_semantics && (cl.is_copy == false)) {
+    if (cl.rust_needs_ref_semantics && (cl.is_copy == false) && (frozen == false)) {
       return cl.rust_ref_reason
     }
     def fr:string (this.fieldReason(cl cl.name))
     if ((strlen fr) > 0) {
       return fr
+    }
+    if frozen {
+      ; a small value like a Rust Copy struct: an optional one is a
+      ; std::optional, and it is defined before the classes that hold it
+      cl.is_copy = true
     }
     return ""
   }
@@ -295,6 +552,7 @@ class CppValueClassAnalysis {
       return
     }
     for root.definedClasses cl:RangerAppClassDesc ci {
+      def wasCopy:boolean cl.is_copy
       def reason:string (this.classReason(cl ctx))
       if ((strlen reason) == 0) {
         ; the whole-program scan: one use the C++ writer can only spell with a
@@ -318,7 +576,7 @@ class CppValueClassAnalysis {
             }
           }
           if ((strlen reason) == 0) {
-            reason = (this.fieldOfOtherReason(ocl cl.name))
+            reason = (this.fieldOfOtherReason(ocl cl.name cl.is_copy))
           }
         }
       }
@@ -328,8 +586,9 @@ class CppValueClassAnalysis {
           print (("ownership[cpp] class " + cl.name) + " -> value")
         }
       } {
+        cl.is_copy = wasCopy
         if diag {
-          if (cl.is_record || cl.is_copy) {
+          if (cl.is_record || cl.is_copy || ((array_length cl.variables) > 0)) {
             print ((("ownership[cpp] class " + cl.name) + " -> shared_ptr (") + (reason + ")"))
           }
         }
@@ -339,7 +598,8 @@ class CppValueClassAnalysis {
 
   ; An @(optional) FIELD of that class somewhere else: the field is the null
   ; pointer, so the class it points at stays a pointer.
-  fn fieldOfOtherReason:string (ocl:RangerAppClassDesc className:string) {
+  ; A small copied class has std::optional for that.
+  fn fieldOfOtherReason:string (ocl:RangerAppClassDesc className:string isCopy:boolean) {
     ; a generic class's field of its type parameter (a parameter that has
     ; the class's name) is no field of that class
     if (ocl.is_template || ocl.is_trait || ocl.is_generic_form || ocl.generic_has_placeholder || ocl.is_system) {
@@ -350,7 +610,7 @@ class CppValueClassAnalysis {
       if (!null? cvNN) {
         def cvN:CodeNode (unwrap cvNN)
         if (cvN.type_name == className) {
-          if (cvN.hasFlag("optional")) {
+          if ((cvN.hasFlag("optional")) && (isCopy == false)) {
             return (("an @(optional) field of " + ocl.name) + ")")
           }
           if (cvN.hasFlag("weak")) {

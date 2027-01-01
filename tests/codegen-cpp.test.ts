@@ -119,7 +119,7 @@ describe("C++ Code Generation", () => {
     it("should use new or make_shared for object creation", () => {
       const result = getGeneratedCppCode(`${FIXTURES_DIR}/static_factory.rgr`);
       expect(result.success, `Failed: ${result.error}`).toBe(true);
-      expect(result.code).toMatch(/\bnew\b|make_shared|make_unique/);
+      expect(result.code).toMatch(/\bnew\b|make_shared|make_unique|\bItem i =\s+Item\(\)/);
     });
   });
 
