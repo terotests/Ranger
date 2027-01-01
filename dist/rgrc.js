@@ -92081,6 +92081,8 @@ class CollectionAlias  {
     this.warnings = [];
     this.byName = {};
     this.fieldKinds = {};
+    this.assignsMemo = {};
+    this.factsByName = {};
     this.envNames = [];
     this.envKinds = [];
     this.envAlias = [];
@@ -92509,8 +92511,7 @@ class CollectionAlias  {
         }
         if ( first.ns.length > 1 ) {
           const callee = first.ns[(first.ns.length - 1)];
-          let visited = [];
-          if ( this.calleeAssigns(callee, u.parts, visited) ) {
+          if ( this.calleeAssignsMemo(callee, u.parts) ) {
             this.block(u, ("`" + callee) + "` assigns a part of that path");
           }
           // Loop start
@@ -92579,47 +92580,78 @@ class CollectionAlias  {
     const b = parts[(parts.length - 1)];
     return a == b;
   };
+  calleeAssignsMemo (name, parts) {
+    const key = (name + " ") + parts.join(".");
+    if ( ( typeof(this.assignsMemo[key] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.assignsMemo, key) ) ) {
+      return ( Object.prototype.hasOwnProperty.call(this.assignsMemo, key) ? this.assignsMemo[key] : undefined );
+    }
+    let visited = {};
+    const r = this.calleeAssigns(name, parts, visited);
+    this.assignsMemo[key] = r;
+    return r;
+  };
   calleeAssigns (name, parts, visited) {
-    if ( visited.indexOf(name) >= 0 ) {
+    if ( ( typeof(visited[name] ) != "undefined" && Object.prototype.hasOwnProperty.call(visited, name) ) ) {
       return false;
     }
-    visited.push(name);
+    visited[name] = true;
     if ( ( typeof(this.byName[name] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.byName, name) ) == false ) {
       return false;
     }
-    const list = ( Object.prototype.hasOwnProperty.call(this.byName, name) ? this.byName[name] : undefined );
+    const f = this.factsOf(name);
     // Loop start
-    for ( const m of list.items) {
-      if ( (typeof(m.fnBody) !== "undefined" && m.fnBody != null )  ) {
-        if ( this.bodyAssigns(m.fnBody, parts, visited) ) {
-          return true;
-        }
+    for ( const a of f.assigned) {
+      if ( this.assignBreaksPath(a, parts, false) ) {
+        return true;
+      }
+    }
+    // Loop start
+    for ( const c of f.callees) {
+      if ( this.calleeAssigns(c, parts, visited) ) {
+        return true;
       }
     }
     return false;
   };
-  bodyAssigns (n, parts, visited) {
+  factsOf (name) {
+    if ( ( typeof(this.factsByName[name] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.factsByName, name) ) ) {
+      return ( Object.prototype.hasOwnProperty.call(this.factsByName, name) ? this.factsByName[name] : undefined );
+    }
+    const f = new CollectionAliasFacts();
+    this.factsByName[name] = f;
+    const list = ( Object.prototype.hasOwnProperty.call(this.byName, name) ? this.byName[name] : undefined );
+    // Loop start
+    for ( const m of list.items) {
+      if ( (typeof(m.fnBody) !== "undefined" && m.fnBody != null )  ) {
+        this.collectFacts(m.fnBody, f);
+      }
+    }
+    return f;
+  };
+  collectFacts (n, f) {
     if ( this.isAssign(n) ) {
       const left = this.assignTarget(n);
-      if ( this.assignBreaksPath(left.vref, parts, false) ) {
-        return true;
+      if ( left.vref.length > 0 ) {
+        const l = left.vref.split(".");
+        const last = l[(l.length - 1)];
+        if ( f.assigned.indexOf(last) < 0 ) {
+          f.assigned.push(last);
+        }
       }
     }
     if ( n.children.length > 1 ) {
       const first = n.children[0];
       if ( first.ns.length > 1 ) {
-        if ( this.calleeAssigns(first.ns[(first.ns.length - 1)], parts, visited) ) {
-          return true;
+        const callee = first.ns[(first.ns.length - 1)];
+        if ( f.callees.indexOf(callee) < 0 ) {
+          f.callees.push(callee);
         }
       }
     }
     // Loop start
     for ( const c of n.children) {
-      if ( this.bodyAssigns(c, parts, visited) ) {
-        return true;
-      }
+      this.collectFacts(c, f);
     }
-    return false;
   };
   calleeWrites (name, idx, visited) {
     const key = (name + "/") + ((idx).toString());
@@ -92677,6 +92709,12 @@ class CollectionAlias  {
 class CollectionAliasMethods  {
   constructor() {
     this.items = [];
+  }
+}
+class CollectionAliasFacts  {
+  constructor() {
+    this.assigned = [];
+    this.callees = [];
   }
 }
 class CollectionAliasUse  {

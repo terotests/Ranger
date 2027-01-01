@@ -36,6 +36,11 @@ class CollectionAlias {
   def warnings:[string]
   def byName:[string:CollectionAliasMethods]
   def fieldKinds:[string:string]
+  ; calleeAssigns answers by callee and path: the answer is whether any
+  ; function the callee reaches assigns a part of the path, so it is the same
+  ; at every call site (EVGBrowser's BrowserCheck on C++ took 74 s with a walk per call site)
+  def assignsMemo:[string:boolean]
+  def factsByName:[string:CollectionAliasFacts]
   ; the locals in scope, innermost last
   def envNames:[string]
   def envKinds:[string]
@@ -403,8 +408,7 @@ def text:string ((((((where + "`") + name) + "` is a copy of `") + value.vref) +
         }
         if ((array_length first.ns) > 1) {
           def callee:string (itemAt first.ns ((array_length first.ns) - 1))
-          def visited:[string]
-          if (this.calleeAssigns(callee u.parts visited)) {
+          if (this.calleeAssignsMemo(callee u.parts)) {
             this.block(u (("`" + callee) + "` assigns a part of that path"))
           }
           for second.children arg:CodeNode ai {
@@ -469,34 +473,71 @@ def text:string ((((((where + "`") + name) + "` is a copy of `") + value.vref) +
     return (a == b)
   }
 
-  fn calleeAssigns:boolean (name:string parts:[string] visited:[string]) {
-    if ((indexOf visited name) >= 0) { return false }
-    push visited name
+  fn calleeAssignsMemo:boolean (name:string parts:[string]) {
+    def key:string ((name + " ") + (join parts "."))
+    if (has assignsMemo key) {
+      return (unwrap (get assignsMemo key))
+    }
+    def visited:[string:boolean]
+    def r:boolean (this.calleeAssigns(name parts visited))
+    set assignsMemo key r
+    return r
+  }
+
+  fn calleeAssigns:boolean (name:string parts:[string] visited:[string:boolean]) {
+    if (has visited name) { return false }
+    set visited name true
     if ((has byName name) == false) { return false }
-    def list:CollectionAliasMethods (unwrap (get byName name))
-    for list.items m:RangerAppFunctionDesc i {
-      if (!null? m.fnBody) {
-        if (this.bodyAssigns((unwrap m.fnBody) parts visited)) { return true }
-      }
+    def f:CollectionAliasFacts (this.factsOf(name))
+    for f.assigned a:string i {
+      if (this.assignBreaksPath(a parts false)) { return true }
+    }
+    for f.callees c:string ci {
+      if (this.calleeAssigns(c parts visited)) { return true }
     }
     return false
   }
 
-  fn bodyAssigns:boolean (n:CodeNode parts:[string] visited:[string]) {
+  ; What the methods of one name assign and call, read from their bodies
+  ; once: the last part of each assigned path, and the called method names.
+  fn factsOf:CollectionAliasFacts (name:string) {
+    if (has factsByName name) {
+      return (unwrap (get factsByName name))
+    }
+    def f:CollectionAliasFacts (new CollectionAliasFacts())
+    set factsByName name f
+    def list:CollectionAliasMethods (unwrap (get byName name))
+    for list.items m:RangerAppFunctionDesc i {
+      if (!null? m.fnBody) {
+        this.collectFacts((unwrap m.fnBody) f)
+      }
+    }
+    return f
+  }
+
+  fn collectFacts:void (n:CodeNode f:CollectionAliasFacts) {
     if (this.isAssign(n)) {
       def left:CodeNode (this.assignTarget(n))
-      if (this.assignBreaksPath(left.vref parts false)) { return true }
+      if ((strlen left.vref) > 0) {
+        def l:[string] (strsplit left.vref ".")
+        def last:string (itemAt l ((array_length l) - 1))
+        if ((indexOf f.assigned last) < 0) {
+          push f.assigned last
+        }
+      }
     }
     if ((array_length n.children) > 1) {
       def first:CodeNode (itemAt n.children 0)
       if ((array_length first.ns) > 1) {
-        if (this.calleeAssigns((itemAt first.ns ((array_length first.ns) - 1)) parts visited)) { return true }
+        def callee:string (itemAt first.ns ((array_length first.ns) - 1))
+        if ((indexOf f.callees callee) < 0) {
+          push f.callees callee
+        }
       }
     }
     for n.children c:CodeNode i {
-      if (this.bodyAssigns(c parts visited)) { return true }
+      this.collectFacts(c f)
     }
-    return false
   }
 
   fn calleeWrites:boolean (name:string idx:int visited:[string]) {
@@ -540,6 +581,11 @@ def text:string ((((((where + "`") + name) + "` is a copy of `") + value.vref) +
 
 class CollectionAliasMethods {
   def items:[RangerAppFunctionDesc]
+}
+
+class CollectionAliasFacts {
+  def assigned:[string]
+  def callees:[string]
 }
 
 ; What the statements after the `def` do with the local and its source.
