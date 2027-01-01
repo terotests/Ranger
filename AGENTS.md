@@ -63,7 +63,8 @@ follow them exactly.
 
 ## Releasing to npm
 
-- In one PR: raise `version` in `package.json` (and `package-lock.json`), and
+- In one PR: raise `version` in `package.json`, `package-lock.json` and
+  `compiler/cli/CLIConsole.rgr` (then rebuild `dist/rgrc.js`), and
   rename `## [Unreleased]` in `CHANGELOG.md` to `## [x.y.z]` with a new empty
   `## [Unreleased]` above it.
 - Never write a version number at the top of `README.md`. npm shows the
@@ -71,7 +72,8 @@ follow them exactly.
   afterwards; the badge there reads the version from npm.
 - Publishing a GitHub release (or running `publish.yml` by hand) publishes
   through npm trusted publishing, no token. `scripts/smoke-package.mjs` stops
-  it when the README or the changelog breaks the two rules above.
+  it when one of the rules above is broken. New features raise the minor
+  version; fixes and faster output only the patch version.
 
 ## Building and running the compiler
 

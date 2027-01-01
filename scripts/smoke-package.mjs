@@ -20,6 +20,9 @@ if (/^\W*version\W+\d+\.\d+/im.test(text("README.md").slice(0, 2000))) {
 if (!text("CHANGELOG.md").includes(`\n## [${version}]`)) {
   throw new Error(`CHANGELOG.md has no "## [${version}]" heading`);
 }
+if (!text("compiler/cli/CLIConsole.rgr").includes(`compilerVersion:string "${version}"`)) {
+  throw new Error(`compiler/cli/CLIConsole.rgr does not say ${version}`);
+}
 
 const run = (cmd, cwd) => execSync(cmd, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
 try {

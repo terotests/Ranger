@@ -10539,7 +10539,14 @@ class CodeWriter  {
     this.columnNumber = lineLen;
   };
   lineMark () {
+    if ( this.currentLine.length == 0 ) {
+      this.addIndent();
+      this.syncColumnFromCurrentLine();
+    }
     return this.currentLine.length;
+  };
+  lineMarkLine () {
+    return this.lineNumber;
   };
   lineMarkIsParenGroup (mark) {
     const n = this.currentLine.length;
@@ -10553,6 +10560,7 @@ class CodeWriter  {
       return false;
     }
     let depth = 0;
+    let inner = 0;
     let inStr = false;
     let inChr = false;
     let esc = false;
@@ -10584,6 +10592,15 @@ class CodeWriter  {
                   if ( c == 40 ) {
                     depth = depth + 1;
                   }
+                  if ( c == 91 || c == 123 ) {
+                    inner = inner + 1;
+                  }
+                  if ( c == 93 || c == 125 ) {
+                    inner = inner - 1;
+                  }
+                  if ( (c == 44 && depth == 1) && inner == 0 ) {
+                    return false;
+                  }
                   if ( c == 41 ) {
                     depth = depth - 1;
                     if ( depth == 0 ) {
@@ -10601,6 +10618,15 @@ class CodeWriter  {
       i = i + 1;
     };
     return depth == 0;
+  };
+  stripParensSince (mark, line) {
+    if ( mark < 0 ) {
+      return false;
+    }
+    if ( line != this.lineNumber ) {
+      return false;
+    }
+    return this.stripLineMarkParens(mark);
   };
   stripLineMarkParens (mark) {
     if ( this.lineMarkIsParenGroup(mark) == false ) {
@@ -44662,12 +44688,17 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
         return true;
       }));
       const calledFnDesc = node.fnDesc;
+      let argPm491 = 0 - 1;
+      let argPl491 = 0 - 1;
       // Loop start
       for ( let i_1 = 0; i_1 < pms_1.length; i_1++) {
         var arg_1 = pms_1[i_1];
+        wr.stripParensSince(argPm491, argPl491);
         if ( i_1 > 0 || hc_wrote_selfrc ) {
           wr.out(", ", false);
         }
+        argPm491 = wr.lineMark();
+        argPl491 = wr.lineMarkLine();
         if ( arg_1.rust_use_tmpvar.length > 0 ) {
           if ( (typeof(calledFnDesc) !== "undefined" && calledFnDesc != null )  ) {
             const hcTmpFn = calledFnDesc;
@@ -44772,6 +44803,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
           }
         }
       }
+      wr.stripParensSince(argPm491, argPl491);
       ctx.unsetInExpr();
       wr.out(")", false);
       if ( exprSelfRcTmp.length > 0 ) {
@@ -44970,12 +45002,17 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
       }
       return true;
     }));
+    let argPm834 = 0 - 1;
+    let argPl834 = 0 - 1;
     // Loop start
     for ( let i_2 = 0; i_2 < pms_1.length; i_2++) {
       var arg_1 = pms_1[i_2];
+      wr.stripParensSince(argPm834, argPl834);
       if ( i_2 > 0 ) {
         wr.out(", ", false);
       }
+      argPm834 = wr.lineMark();
+      argPl834 = wr.lineMarkLine();
       if ( arg_1.rust_use_tmpvar.length > 0 ) {
         wr.out(arg_1.rust_use_tmpvar, false);
         arg_1.rust_use_tmpvar = "";
@@ -44983,6 +45020,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
         this.WalkNode(arg_1, ctx, wr);
       }
     }
+    wr.stripParensSince(argPm834, argPl834);
     ctx.unsetInExpr();
     wr.out(")", false);
     if ( ctx.expressionLevel() == 0 ) {
@@ -45337,13 +45375,18 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
         const fnD2 = node.fnDesc;
         if ( (typeof(fnD2) !== "undefined" && fnD2 != null )  ) {
           const fnDesc = fnD2;
+          let argPm1270 = 0 - 1;
+          let argPl1270 = 0 - 1;
           // Loop start
           for ( let i = 0; i < fnDesc.params.length; i++) {
             var arg = fnDesc.params[i];
             const n = givenArgs.children[i];
+            wr.stripParensSince(argPm1270, argPl1270);
             if ( i > 0 || pre_wrote_selfrc ) {
               wr.out(", ", false);
             }
+            argPm1270 = wr.lineMark();
+            argPl1270 = wr.lineMarkLine();
             const tmpVar = tempVars[i];
             if ( tmpVar.length > 0 ) {
               let needsMutRefTmp = false;
@@ -45480,6 +45523,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
               }
             }
           }
+          wr.stripParensSince(argPm1270, argPl1270);
         }
         wr.out(")", false);
         this.closeSelfRcReceiverHoist(rgHoisted, wr);
@@ -45538,13 +45582,18 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
         this.rust_path_head_mut = false;
         wr.out("(", false);
         const callFn = node.fnDesc;
+        let argPm1499 = 0 - 1;
+        let argPl1499 = 0 - 1;
         // Loop start
         for ( let i_1 = 0; i_1 < callFn.params.length; i_1++) {
           var arg_1 = callFn.params[i_1];
           const n_1 = givenArgs.children[i_1];
+          wr.stripParensSince(argPm1499, argPl1499);
           if ( i_1 > 0 ) {
             wr.out(", ", false);
           }
+          argPm1499 = wr.lineMark();
+          argPl1499 = wr.lineMarkLine();
           if ( (n_1 == null) ) {
             const nameN = arg_1.nameNode;
             const defVal = nameN.getFlag("default");
@@ -45659,6 +45708,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
             }
           }
         }
+        wr.stripParensSince(argPm1499, argPl1499);
         wr.out(")", false);
         this.closeSelfRcReceiverHoist(rgHoisted, wr);
         rgHoisted = false;
@@ -45705,13 +45755,18 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
           wr.out("(", false);
           const selfCallSelfRc = this.writeSelfRcReceiverArg(node, fc, ctx, wr);
           const callFn_1 = node.fnDesc;
+          let argPm1673 = 0 - 1;
+          let argPl1673 = 0 - 1;
           // Loop start
           for ( let i_2 = 0; i_2 < callFn_1.params.length; i_2++) {
             var arg_2 = callFn_1.params[i_2];
             const n_2 = givenArgs.children[i_2];
+            wr.stripParensSince(argPm1673, argPl1673);
             if ( i_2 > 0 || selfCallSelfRc ) {
               wr.out(", ", false);
             }
+            argPm1673 = wr.lineMark();
+            argPl1673 = wr.lineMarkLine();
             if ( (n_2 == null) ) {
               const nameN_1 = arg_2.nameNode;
               const defVal_1 = nameN_1.getFlag("default");
@@ -45826,6 +45881,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
               }
             }
           }
+          wr.stripParensSince(argPm1673, argPl1673);
           wr.out(")", false);
           this.closeSelfRcReceiverHoist(rgHoisted, wr);
           rgHoisted = false;
@@ -45876,13 +45932,18 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
           wr.out("(", false);
           const staticSelfRc = this.writeSelfRcReceiverArg(node, fc, ctx, wr);
           const callFn_2 = node.fnDesc;
+          let argPm1850 = 0 - 1;
+          let argPl1850 = 0 - 1;
           // Loop start
           for ( let i_3 = 0; i_3 < callFn_2.params.length; i_3++) {
             var arg_3 = callFn_2.params[i_3];
             const n_3 = givenArgs.children[i_3];
+            wr.stripParensSince(argPm1850, argPl1850);
             if ( i_3 > 0 || staticSelfRc ) {
               wr.out(", ", false);
             }
+            argPm1850 = wr.lineMark();
+            argPl1850 = wr.lineMarkLine();
             if ( (n_3 == null) ) {
               const nameN_2 = arg_3.nameNode;
               const defVal_2 = nameN_2.getFlag("default");
@@ -46000,6 +46061,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
               }
             }
           }
+          wr.stripParensSince(argPm1850, argPl1850);
           wr.out(")", false);
           this.closeSelfRcReceiverHoist(rgHoisted, wr);
           rgHoisted = false;
@@ -46052,13 +46114,18 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
       wr.out("(", false);
       const std_wrote_selfrc = this.writeSelfRcReceiverArg(node, fc, ctx, wr);
       const callFn_4 = node.fnDesc;
+      let argPm2036 = 0 - 1;
+      let argPl2036 = 0 - 1;
       // Loop start
       for ( let i_4 = 0; i_4 < callFn_4.params.length; i_4++) {
         var arg_4 = callFn_4.params[i_4];
         const n_4 = givenArgs.children[i_4];
+        wr.stripParensSince(argPm2036, argPl2036);
         if ( i_4 > 0 || std_wrote_selfrc ) {
           wr.out(", ", false);
         }
+        argPm2036 = wr.lineMark();
+        argPl2036 = wr.lineMarkLine();
         if ( (n_4 == null) ) {
           const nameN_3 = arg_4.nameNode;
           const defVal_3 = nameN_3.getFlag("default");
@@ -46337,6 +46404,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
           }
         }
       }
+      wr.stripParensSince(argPm2036, argPl2036);
       wr.out(")", false);
       this.closeSelfRcReceiverHoist(rgHoisted, wr);
       rgHoisted = false;
@@ -46356,6 +46424,8 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
       if ( (typeof(constr) !== "undefined" && constr != null )  ) {
         const c = constr;
         let written = 0;
+        let argPm2410 = 0 - 1;
+        let argPl2410 = 0 - 1;
         // Loop start
         for ( let i = 0; i < c.params.length; i++) {
           var arg = c.params[i];
@@ -46364,9 +46434,12 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
             continue;
           }
           const n = givenArgs.children[i];
+          wr.stripParensSince(argPm2410, argPl2410);
           if ( written > 0 ) {
             wr.out(", ", false);
           }
+          argPm2410 = wr.lineMark();
+          argPl2410 = wr.lineMarkLine();
           written = written + 1;
           const ctorArgNN = arg.nameNode;
           let ctorArgWrap = false;
@@ -46413,6 +46486,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
             }
           }
         }
+        wr.stripParensSince(argPm2410, argPl2410);
       }
       wr.out(")", false);
     }
@@ -47210,9 +47284,12 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
     this.WriteVRef(left, ctx, wr);
     ctx.unsetInLhs();
     wr.out((" " + op) + "= ", false);
+    const cmpMark = wr.lineMark();
+    const cmpLine = wr.lineMarkLine();
     ctx.setInExpr();
     this.WalkNode(rr.getThird(), ctx, wr);
     ctx.unsetInExpr();
+    wr.stripParensSince(cmpMark, cmpLine);
     wr.out(";", true);
     return true;
   };
@@ -48953,6 +49030,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
           wr.out("Rc::new(RefCell::new(", false);
         }
         const retMark = wr.lineMark();
+        const retLine = wr.lineMarkLine();
         ctx.setInExpr();
         this.WalkNode(retVal, ctx, wr);
         ctx.unsetInExpr();
@@ -49026,6 +49104,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
             wr.out((" as Rc<RefCell<dyn " + retTraitName) + "Trait>>", false);
           }
         }
+        wr.stripParensSince(retMark, retLine);
         if ( node.rust_is_tail_return ) {
           wr.out("", true);
         } else {
@@ -49241,6 +49320,8 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
       this.rust_lhs_is_receiver = false;
       ctx.unsetInLhs();
       wr.out(".push(", false);
+      const pushMark = wr.lineMark();
+      const pushLine = wr.lineMarkLine();
       if ( this.rustClassIsShared(arr_type, ctx) ) {
         const push_rc_state = this.rustInitRcState(right_1, ctx);
         if ( push_rc_state == 0 ) {
@@ -49259,6 +49340,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
           }
         }
         ctx.unsetInExpr();
+        wr.stripParensSince(pushMark, pushLine);
         wr.out(");", true);
         return;
       }
@@ -49305,6 +49387,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
         }
       }
       ctx.unsetInExpr();
+      wr.stripParensSince(pushMark, pushLine);
       wr.out(");", true);
       return;
     }
@@ -81692,7 +81775,7 @@ class CLIConsole  {
     this.inputFile = "";
     this.outputFile = "";
     this.targetLanguage = "";
-    this.compilerVersion = "4.3.0";
+    this.compilerVersion = "4.3.1";
     this.useColors = ((typeof process !== "undefined" && process.stdout && process.stdout.isTTY) || false);
     this.startTime = Date.now();
   }
