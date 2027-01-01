@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.3.2]
+
 ### Changed
 
 - **C++ with `-cpp-single-thread`: a one-word pointer.** A class without a
