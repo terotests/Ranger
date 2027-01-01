@@ -159,7 +159,10 @@ class ProcessDemoApp {
     def ticks (TickChild.allInstances())
     print ""
     print "  Registry"
-    print ("    Screen=" + (to_string (size screens)) + " Page=" + (to_string (size pages)) + " Timer=" + (to_string (size timers)) + " Tick=" + (to_string (size ticks)))
+    ; two strings: swiftc gives up type-checking one chain of eight `+`
+    def views:string ("    Screen=" + (to_string (size screens)) + " Page=" + (to_string (size pages)))
+    def clocks:string (" Timer=" + (to_string (size timers)) + " Tick=" + (to_string (size ticks)))
+    print (views + clocks)
     for screens s:ScreenProcess i {
       print ("      screen #" + (to_string s.__rangerId) + " " + (to_string s.width) + "x" + (to_string s.height))
     }

@@ -218,10 +218,11 @@ describe("Ranger Compiler - class sharing analysis (PLAN_RUST_OWNERSHIP 2)", () 
   });
 
   it("keeps never-shared classes as plain values", () => {
-    // 16 of the 22 jpeg_scaler classes never share an object. The six
-    // exceptions are exactly the codec's mutable state — the classes that
-    // had to become references before the flag-on Rust binary produced the
-    // byte-identical image.
+    // The codec's working classes never share an object. The exceptions are
+    // exactly its mutable state -- the classes that had to become references
+    // before the flag-on Rust binary produced the byte-identical image.
+    // (By name, not by count: the scaler also pulls in the PDF and EVG
+    // libraries, whose classes have nothing to do with this.)
     expect(jpeg).toContain("ownership[rust] class Color -> value");
     expect(jpeg).toContain(
       "ownership[rust] class BufferChunk -> Rc<RefCell> (stored in allocateNewChunk)"
@@ -233,8 +234,20 @@ describe("Ranger Compiler - class sharing analysis (PLAN_RUST_OWNERSHIP 2)", () 
     expect(jpeg).toContain("ownership[rust] class JPEGComponent -> Rc<RefCell>");
     expect(jpeg).toContain("ownership[rust] class QuantizationTable -> Rc<RefCell>");
     expect(jpeg).toContain("ownership[rust] class ExifTag -> Rc<RefCell>");
-    const shared = (jpeg.match(/ownership\[rust\] class .* -> Rc<RefCell>/g) ?? []).length;
-    expect(shared).toBe(6);
+    for (const name of [
+      "BitReader",
+      "BitWriter",
+      "FDCT",
+      "HuffmanDecoder",
+      "IDCT",
+      "JPEGDecoder",
+      "JPEGEncoder",
+      "JPEGScaler",
+      "PPMImage",
+      "ProgressiveJPEGDecoder",
+    ]) {
+      expect(jpeg).toContain(`ownership[rust] class ${name} -> value`);
+    }
   });
 });
 
