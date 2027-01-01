@@ -3747,6 +3747,7 @@ class RangerAppFunctionDesc  extends RangerAppParamDesc {
     this.is_method = false;     /* note: unused */
     this.is_static = false;
     this.is_lambda = false;
+    this.cpp_reads = 0;
     this.is_unsed = false;
     this.is_called_from_main = false;
     this.container_class = undefined;
@@ -4733,6 +4734,7 @@ class CodeNode  {
     rust_use_tmpvar: "",
     rust_is_tail_return: false,
     rg_moved_here: false,
+    cpp_moved_here: false,
     rg_init_fold: false,
     rg_init_fields: undefined,
     rg_init_values: undefined,
@@ -4827,6 +4829,8 @@ class CodeNode  {
   set rust_is_tail_return (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.rust_is_tail_return = v; }
   get rg_moved_here () { const x = this.__x; return x === undefined ? false : x.rg_moved_here; }
   set rg_moved_here (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.rg_moved_here = v; }
+  get cpp_moved_here () { const x = this.__x; return x === undefined ? false : x.cpp_moved_here; }
+  set cpp_moved_here (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.cpp_moved_here = v; }
   get rg_init_fold () { const x = this.__x; return x === undefined ? false : x.rg_init_fold; }
   set rg_init_fold (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.rg_init_fold = v; }
   get rg_init_fields () { const x = this.__x; return x === undefined ? undefined : x.rg_init_fields; }
@@ -34913,6 +34917,9 @@ class CppValueClassAnalysis  {
   constructor() {
     this.valueClasses = {};
     this.computed = false;
+    this.frozenName = "";
+    this.frozenWrites = {};
+    this.frozenReason = "";
   }
   nodeIsClassOf (node, className) {
     if ( node.type_name == className ) {
@@ -35056,6 +35063,226 @@ class CppValueClassAnalysis  {
     }
     return reason;
   };
+  smallFrozenFields (cl) {
+    let strings = 0;
+    let total = 0;
+    // Loop start
+    for ( const cv of cl.variables) {
+      const nnOpt = cv.nameNode;
+      if ( (nnOpt == null) ) {
+        return false;
+      }
+      const nn = nnOpt;
+      if ( (nn.array_type.length > 0 || nn.key_type.length > 0) || nn.hasFlag("optional") ) {
+        return false;
+      }
+      total = total + 1;
+      const tn = nn.type_name;
+      let ok = false;
+      if ( tn == "string" ) {
+        strings = strings + 1;
+        ok = true;
+      }
+      if ( ((tn == "int" || tn == "double") || tn == "boolean") || tn == "char" ) {
+        ok = true;
+      }
+      if ( ok == false ) {
+        return false;
+      }
+    }
+    return (total > 0 && total <= 6) && strings <= 2;
+  };
+  pathOwner (node) {
+    const n = node.nsp.length;
+    if ( n < 2 || n != node.ns.length ) {
+      return "";
+    }
+    const owner = node.nsp[(n - 2)];
+    if ( (owner.nameNode == null) ) {
+      return "";
+    }
+    const nn = owner.nameNode;
+    return nn.type_name;
+  };
+  isFieldWrite (node) {
+    if ( node.expression == false ) {
+      return false;
+    }
+    if ( node.children.length < 3 ) {
+      return false;
+    }
+    const head = node.getFirst();
+    if ( head.vref != "=" ) {
+      return false;
+    }
+    return this.pathOwner(node.getSecond()) == this.frozenName;
+  };
+  hasWriteThrough (node, name) {
+    if ( this.isFieldWrite(node) ) {
+      const lhs = node.getSecond();
+      if ( lhs.ns.length == 2 && lhs.ns[0] == name ) {
+        return true;
+      }
+    }
+    // Loop start
+    for ( const ch of node.children) {
+      if ( this.hasWriteThrough(ch, name) ) {
+        return true;
+      }
+    }
+    return false;
+  };
+  namesObject (node, name) {
+    if ( node.vref == name ) {
+      return true;
+    }
+    if ( node.hasFnCall ) {
+      const fc = node.getFirst();
+      if ( fc.ns.length > 0 ) {
+        if ( fc.ns[0] == name ) {
+          return true;
+        }
+      }
+    }
+    // Loop start
+    for ( const ch of node.children) {
+      if ( this.namesObject(ch, name) ) {
+        return true;
+      }
+    }
+    return false;
+  };
+  freshUntil (block, idx, name) {
+    let last = idx;
+    let i = idx + 1;
+    while (i < block.children.length) {
+      if ( this.hasWriteThrough(block.children[i], name) ) {
+        last = i;
+      }
+      i = i + 1;
+    };
+    i = idx + 1;
+    while (i <= last) {
+      if ( this.namesObject(block.children[i], name) ) {
+        return -1;
+      }
+      i = i + 1;
+    };
+    return last;
+  };
+  scanFrozen (node, fresh) {
+    if ( this.frozenReason.length > 0 ) {
+      return;
+    }
+    if ( node.expression ) {
+      if ( node.children.length >= 3 ) {
+        const head = node.getFirst();
+        if ( (head.vref == "identical" || head.vref == "==") || head.vref == "!=" ) {
+          if ( this.nodeIsClassOf(node.getSecond(), this.frozenName) || this.nodeIsClassOf(node.getThird(), this.frozenName) ) {
+            this.frozenReason = "compared as an object";
+            return;
+          }
+        }
+      }
+      if ( this.isFieldWrite(node) ) {
+        const lhs = node.getSecond();
+        if ( lhs.ns.length != 2 || fresh.indexOf(lhs.ns[0]) < 0 ) {
+          this.frozenReason = "written through " + lhs.vref;
+          return;
+        }
+        const fname = lhs.ns[1];
+        let seen = 0;
+        if ( ( typeof(this.frozenWrites[fname] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.frozenWrites, fname) ) ) {
+          seen = ( Object.prototype.hasOwnProperty.call(this.frozenWrites, fname) ? this.frozenWrites[fname] : undefined );
+        }
+        this.frozenWrites[fname] = seen + 1;
+      }
+    }
+    let inner = [];
+    // Loop start
+    for ( const f of fresh) {
+      inner.push(f);
+    }
+    let i = 0;
+    while (i < node.children.length) {
+      const ch = node.children[i];
+      if ( ch.expression && ch.children.length >= 2 ) {
+        const dh = ch.getFirst();
+        if ( dh.vref == "def" ) {
+          const nameNode = ch.getSecond();
+          const at = inner.indexOf(nameNode.vref);
+          if ( at >= 0 ) {
+            inner[at] = "";
+          }
+          if ( nameNode.type_name == this.frozenName ) {
+            if ( ch.children.length >= 3 ) {
+              const init = ch.children[2];
+              if ( init.expression && init.children.length >= 2 ) {
+                const ih = init.getFirst();
+                if ( ih.vref == "new" && init.getSecond().vref == this.frozenName ) {
+                  if ( this.freshUntil(node, i, nameNode.vref) >= 0 ) {
+                    inner.push(nameNode.vref);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      this.scanFrozen(ch, inner);
+      i = i + 1;
+    };
+  };
+  scanFrozenFns (fns) {
+    // Loop start
+    for ( const m of fns) {
+      if ( (typeof(m.fnBody) !== "undefined" && m.fnBody != null )  ) {
+        let none = [];
+        this.scanFrozen(m.fnBody, none);
+      }
+    }
+  };
+  notFrozen (cl, ctx) {
+    if ( this.smallFrozenFields(cl) == false ) {
+      return "not a few numbers and strings";
+    }
+    if ( cl.methods.length > 0 || ((typeof(cl.constructor_fn) !== "undefined" && cl.constructor_fn != null ) ) ) {
+      return "it has methods";
+    }
+    this.frozenName = cl.name;
+    this.frozenReason = "";
+    let noWrites = {};
+    this.frozenWrites = noWrites;
+    const root = ctx.getRoot();
+    for( var oci in root.definedClasses) {
+      if(root.definedClasses.hasOwnProperty(oci)) {
+        var ocl = root.definedClasses[oci] 
+        this.scanFrozenFns(ocl.methods);
+        this.scanFrozenFns(ocl.static_methods);
+        if ( (typeof(ocl.constructor_fn) !== "undefined" && ocl.constructor_fn != null )  ) {
+          const cf = ocl.constructor_fn;
+          if ( (typeof(cf.fnBody) !== "undefined" && cf.fnBody != null )  ) {
+            let none = [];
+            this.scanFrozen(cf.fnBody, none);
+          }
+        }
+      }
+    };
+    if ( this.frozenReason.length > 0 ) {
+      return this.frozenReason;
+    }
+    // Loop start
+    for ( const cv of cl.variables) {
+      let seen = 0;
+      if ( ( typeof(this.frozenWrites[cv.name] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.frozenWrites, cv.name) ) ) {
+        seen = ( Object.prototype.hasOwnProperty.call(this.frozenWrites, cv.name) ? this.frozenWrites[cv.name] : undefined );
+      }
+      if ( cv.set_cnt > seen + cv.init_cnt ) {
+        return ("a write to " + cv.name) + " this pass cannot place";
+      }
+    }
+    return "";
+  };
   classReason (cl, ctx) {
     if ( cl.is_system ) {
       return "a systemclass";
@@ -35081,8 +35308,13 @@ class CppValueClassAnalysis  {
     if ( cl.isSingletonClass() ) {
       return "a singleton";
     }
+    let frozen = false;
     if ( cl.is_record == false && cl.is_copy == false ) {
-      return "not a record";
+      const nf = this.notFrozen(cl, ctx);
+      if ( nf.length > 0 ) {
+        return "not a record, and not frozen: " + nf;
+      }
+      frozen = true;
     }
     if ( cl.extends_classes.length > 0 ) {
       return "it extends another class";
@@ -35101,12 +35333,15 @@ class CppValueClassAnalysis  {
         }
       }
     };
-    if ( cl.rust_needs_ref_semantics && cl.is_copy == false ) {
+    if ( (cl.rust_needs_ref_semantics && cl.is_copy == false) && frozen == false ) {
       return cl.rust_ref_reason;
     }
     const fr = this.fieldReason(cl, cl.name);
     if ( fr.length > 0 ) {
       return fr;
+    }
+    if ( frozen ) {
+      cl.is_copy = true;
     }
     return "";
   };
@@ -35123,6 +35358,7 @@ class CppValueClassAnalysis  {
     for( var ci in root.definedClasses) {
       if(root.definedClasses.hasOwnProperty(ci)) {
         var cl = root.definedClasses[ci] 
+        const wasCopy = cl.is_copy;
         let reason = this.classReason(cl, ctx);
         if ( reason.length == 0 ) {
           for( var oci in root.definedClasses) {
@@ -35158,7 +35394,7 @@ class CppValueClassAnalysis  {
                 }
               }
               if ( reason.length == 0 ) {
-                reason = this.fieldOfOtherReason(ocl, cl.name);
+                reason = this.fieldOfOtherReason(ocl, cl.name, cl.is_copy);
               }
             }
           };
@@ -35169,8 +35405,9 @@ class CppValueClassAnalysis  {
             console.log(("ownership[cpp] class " + cl.name) + " -> value");
           }
         } else {
+          cl.is_copy = wasCopy;
           if ( diag ) {
-            if ( cl.is_record || cl.is_copy ) {
+            if ( (cl.is_record || cl.is_copy) || cl.variables.length > 0 ) {
               console.log((("ownership[cpp] class " + cl.name) + " -> shared_ptr (") + (reason + ")"));
             }
           }
@@ -35178,7 +35415,7 @@ class CppValueClassAnalysis  {
       }
     };
   };
-  fieldOfOtherReason (ocl, className) {
+  fieldOfOtherReason (ocl, className, isCopy) {
     if ( (((ocl.is_template || ocl.is_trait) || ocl.is_generic_form) || ocl.generic_has_placeholder) || ocl.is_system ) {
       return "";
     }
@@ -35189,7 +35426,7 @@ class CppValueClassAnalysis  {
       if ( (typeof(cvNN) !== "undefined" && cvNN != null )  ) {
         const cvN = cvNN;
         if ( cvN.type_name == className ) {
-          if ( cvN.hasFlag("optional") ) {
+          if ( cvN.hasFlag("optional") && isCopy == false ) {
             return ("an @(optional) field of " + ocl.name) + ")";
           }
           if ( cvN.hasFlag("weak") ) {
@@ -35211,6 +35448,138 @@ class CppValueClassAnalysis  {
     return false;
   };
 }
+class CppReadOnlyCode  {
+  constructor() {
+    this.readOps = {};
+    const names = "if while for return def switch case default break continue = == != < > <= >= + - * / % && || ! ? charAt strlen itemAt array_length length null? !null? unwrap to_string to_int idiv substring indexOf has get startsWith endsWith contains not and or min max print";
+    // Loop start
+    {
+      const __rg_list = names.split(" ");
+      for ( let i_27 = 0; i_27 < __rg_list.length; i_27++) {
+        var n = __rg_list[i_27];
+        this.readOps[n] = true;
+      }
+    }
+  }
+  fnReads (fnDesc) {
+    if ( fnDesc.cpp_reads > 0 ) {
+      return fnDesc.cpp_reads == 2;
+    }
+    fnDesc.cpp_reads = 1;
+    if ( fnDesc.is_lambda || (fnDesc.fnBody == null) ) {
+      return false;
+    }
+    if ( fnDesc.is_static == false ) {
+      if ( (fnDesc.container_class == null) ) {
+        return false;
+      }
+      const cl = fnDesc.container_class;
+      if ( ((cl.is_inherited || cl.extends_classes.length > 0) || cl.is_trait) || cl.is_interface ) {
+        return false;
+      }
+    }
+    if ( this.reads(fnDesc.fnBody) ) {
+      fnDesc.cpp_reads = 2;
+      return true;
+    }
+    return false;
+  };
+  fillsOwnList (node) {
+    const op = node.getVRefAt(0);
+    if ( ((op != "push" && op != "set") && op != "set_at") && op != "clear" ) {
+      return false;
+    }
+    const target = node.getSecond();
+    if ( (target.expression || target.ns.length != 1) || target.hasParamDesc == false ) {
+      return false;
+    }
+    const p = target.paramDesc;
+    return ((p.is_class_variable == false && p.varType != 4) && p.init_cnt == 0) && p.is_captured == false;
+  };
+  reads (node) {
+    if ( node.hasNewOper ) {
+      return false;
+    }
+    if ( node.hasFnCall || node.has_call ) {
+      if ( (node.fnDesc == null) ) {
+        return false;
+      }
+      if ( this.fnReads(node.fnDesc) == false ) {
+        return false;
+      }
+      let argsAt = 1;
+      if ( node.has_call ) {
+        argsAt = 3;
+        if ( this.reads(node.getSecond()) == false ) {
+          return false;
+        }
+      }
+      if ( argsAt < node.children.length ) {
+        const args = node.children[argsAt];
+        // Loop start
+        for ( const arg of args.children) {
+          if ( this.reads(arg) == false ) {
+            return false;
+          }
+        }
+      }
+      return true;
+    }
+    if ( node.expression && node.children.length > 1 ) {
+      const head = node.getFirst();
+      if ( head.vref.length > 0 ) {
+        if ( ( typeof(this.readOps[head.vref] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.readOps, head.vref) ) == false ) {
+          if ( this.fillsOwnList(node) == false ) {
+            return false;
+          }
+        }
+        if ( head.vref == "=" ) {
+          const lhs = node.getSecond();
+          if ( (lhs.expression || lhs.ns.length != 1) || lhs.hasParamDesc == false ) {
+            return false;
+          }
+          const p = lhs.paramDesc;
+          if ( p.is_class_variable ) {
+            return false;
+          }
+        }
+      }
+    }
+    // Loop start
+    for ( const ch of node.children) {
+      if ( this.reads(ch) == false ) {
+        return false;
+      }
+    }
+    return true;
+  };
+  assigns (node, name) {
+    if ( node.expression && node.children.length > 1 ) {
+      const op = node.getVRefAt(0);
+      if ( ((((op == "=" || op == "push") || op == "set") || op == "set_at") || op == "clear") && node.getVRefAt(1) == name ) {
+        return true;
+      }
+    }
+    // Loop start
+    for ( const ch of node.children) {
+      if ( this.assigns(ch, name) ) {
+        return true;
+      }
+    }
+    return false;
+  };
+  restReads (block, idx, root) {
+    let i = idx + 1;
+    while (i < block.children.length) {
+      const st = block.children[i];
+      if ( this.reads(st) == false || this.assigns(st, root) ) {
+        return false;
+      }
+      i = i + 1;
+    };
+    return true;
+  };
+}
 class RangerCppClassWriter  extends RangerGenericClassWriter {
   constructor() {
     super()
@@ -35222,6 +35591,10 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
     this.cppEnums = new EnumNativeAnalysis();
     this.cppTraits = new TraitInterfaceAnalysis();
     this.cppValues = new CppValueClassAnalysis();
+    this.cppReads = new CppReadOnlyCode();
+    this.strConsts = {};
+    this.strConstCount = 0;
+    this.strConstWr = undefined;
     this.cppLoops = new ForLoopShape();
     this.str_ret_owned = {};
     this.str_ret_seen = false;
@@ -35238,6 +35611,159 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
   };
   cppClassIfaceBases (cl, ctx) {
     return this.cppTraits.basesOf(cl, ctx);
+  };
+  cppStringConstArg (arg, n, ctx, wr) {
+    if ( (n.value_type != 4 || n.expression) || (this.strConstWr == null) ) {
+      return "";
+    }
+    if ( this.cppReadonlyValueParam(arg) == false ) {
+      return "";
+    }
+    const tn = arg.nameNode;
+    if ( ((tn.type_name != "string" || tn.value_type == 6) || tn.value_type == 7) || this.cppIsRcStr(tn) ) {
+      return "";
+    }
+    const text = n.string_value;
+    if ( ( typeof(this.strConsts[text] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.strConsts, text) ) ) {
+      return ( Object.prototype.hasOwnProperty.call(this.strConsts, text) ? this.strConsts[text] : undefined );
+    }
+    const name = "rg_str_" + ((this.strConstCount).toString());
+    this.strConstCount = this.strConstCount + 1;
+    this.strConsts[text] = name;
+    const out = this.strConstWr;
+    out.out(("static const std::string " + name) + " = ", false);
+    this.WriteScalarValue(n, ctx, out);
+    out.out(";", true);
+    return name;
+  };
+  cppMentions (node, name) {
+    if ( node.vref == name ) {
+      return true;
+    }
+    if ( node.ns.length > 0 ) {
+      if ( node.ns[0] == name ) {
+        return true;
+      }
+    }
+    // Loop start
+    for ( const ch of node.children) {
+      if ( this.cppMentions(ch, name) ) {
+        return true;
+      }
+    }
+    return false;
+  };
+  cppMarkLastUse (p, node, ctx) {
+    if ( (((p.nameNode == null) || p.is_class_variable) || p.is_captured) || (node.parent == null) ) {
+      return;
+    }
+    const own = p.nameNode;
+    if ( ((own.value_type != 6 && own.value_type != 7) && own.type_name != "string") && ctx.isDefinedClass(own.type_name) == false ) {
+      return;
+    }
+    const name = node.getSecond().vref;
+    if ( name.length == 0 ) {
+      return;
+    }
+    const block = node.parent;
+    const at = block.children.indexOf(node);
+    if ( at < 0 ) {
+      return;
+    }
+    let last = -1;
+    let i = at + 1;
+    while (i < block.children.length) {
+      const st = block.children[i];
+      if ( this.cppMentions(st, name) ) {
+        last = i;
+        if ( st.getVRefAt(0) == "def" ) {
+          const dn = st.getSecond();
+          if ( (((dn.value_type == 6 || dn.value_type == 7) || dn.hasFlag("place")) || dn.hasFlag("borrow")) || dn.hasFlag("refmut") ) {
+            return;
+          }
+        }
+      }
+      i = i + 1;
+    };
+    if ( last < 0 ) {
+      return;
+    }
+    const use = block.children[last];
+    if ( use.children.length != 3 ) {
+      return;
+    }
+    const op = use.getVRefAt(0);
+    if ( op != "push" && op != "=" ) {
+      return;
+    }
+    const value = use.getThird();
+    if ( ((value.expression || value.vref != name) || value.ns.length > 1) || this.cppMentions(use.getSecond(), name) ) {
+      return;
+    }
+    value.cpp_moved_here = true;
+  };
+  cppLocalIsPlace (p, node, ctx) {
+    if ( ((((p.nameNode == null) || p.set_cnt > 0) || p.is_class_variable) || p.is_captured) || node.children.length != 3 ) {
+      return false;
+    }
+    const nn = p.nameNode;
+    if ( (((nn.hasFlag("optional") || nn.hasFlag("weak")) || nn.value_type == 6) || nn.value_type == 7) || ctx.isDefinedClass(nn.type_name) == false ) {
+      return false;
+    }
+    const cl = ctx.findClass(nn.type_name);
+    if ( ((((cl.is_union || cl.is_interface) || cl.is_trait) || cl.is_system) || cl.is_template) || cl.is_operator_class ) {
+      return false;
+    }
+    if ( this.cppIsValueClass(cl, ctx) && cl.methods.length > 0 ) {
+      return false;
+    }
+    const init = node.getThird();
+    let place = init;
+    if ( init.expression ) {
+      if ( ((init.children.length < 2 || init.hasFnCall) || init.has_call) || init.hasNewOper ) {
+        return false;
+      }
+      const op = init.getVRefAt(0);
+      if ( op != "itemAt" && op != "unwrap" ) {
+        return false;
+      }
+      place = init.getSecond();
+    }
+    if ( (place.expression || place.hasParamDesc == false) || place.vref == "this" ) {
+      return false;
+    }
+    const segs = place.nsp.length;
+    // Loop start
+    for ( let si = 0; si < place.nsp.length; si++) {
+      var seg = place.nsp[si];
+      if ( si < segs - 1 && ((typeof(seg.nameNode) !== "undefined" && seg.nameNode != null ) ) ) {
+        const sn = seg.nameNode;
+        if ( (seg.is_optional || sn.hasFlag("optional")) || sn.hasFlag("weak") ) {
+          return false;
+        }
+      }
+    }
+    const pd = place.paramDesc;
+    if ( (pd.nameNode == null) ) {
+      return false;
+    }
+    const pn = pd.nameNode;
+    if ( pn.hasFlag("weak") || (pn.type_name == nn.type_name || pn.array_type == nn.type_name) == false ) {
+      return false;
+    }
+    const parent = node.parent;
+    if ( (parent == null) ) {
+      return false;
+    }
+    const block = parent;
+    const at = block.children.indexOf(node);
+    if ( at < 0 ) {
+      return false;
+    }
+    if ( place.ns.length == 0 ) {
+      return false;
+    }
+    return this.cppReads.restReads(block, at, place.ns[0]);
   };
   cppIsValueClass (cl, ctx) {
     if ( this.cppUnionValueCase(cl, ctx) ) {
@@ -36564,6 +37090,15 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
     return true;
   };
   WriteVRef (node, ctx, wr) {
+    if ( node.cpp_moved_here ) {
+      node.cpp_moved_here = false;
+      wr.addImport("<utility>");
+      wr.out("std::move(", false);
+      this.WriteVRef(node, ctx, wr);
+      wr.out(")", false);
+      node.cpp_moved_here = true;
+      return;
+    }
     if ( node.vref == "this" ) {
       const currC = ctx.getCurrentClass();
       let sft = "shared_from_this()";
@@ -36727,9 +37262,16 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
           }
         }
       }
+      let constPlace = false;
+      if ( placeRef == false ) {
+        constPlace = this.cppLocalIsPlace(p, node, ctx);
+      }
       if ( placeRef ) {
         wr.out("auto&&", false);
       } else {
+        if ( constPlace ) {
+          cppBorrow = true;
+        }
         if ( cppBorrow ) {
           wr.out("const ", false);
         }
@@ -36768,6 +37310,9 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
       }
       if ( useCppRef ) {
         wr.out("&", false);
+      }
+      if ( ((useCppRef == false && placeRef == false) && cppBorrow == false) && cppRefMut == false ) {
+        this.cppMarkLastUse(p, node, ctx);
       }
       wr.out(" ", false);
       wr.out(p.compiledName, false);
@@ -36838,6 +37383,13 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
         var arg = args.children[i];
         if ( i > 0 ) {
           wr.out(", ", false);
+        }
+        if ( (typeof(node.fnDesc) !== "undefined" && node.fnDesc != null )  ) {
+          const callee = node.fnDesc;
+          if ( i < callee.params.length ) {
+            this.cppWriteCallArg(callee, callee.params[i], arg, ctx, wr);
+            continue;
+          }
         }
         this.WalkNode(arg, ctx, wr);
       }
@@ -37258,7 +37810,11 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
     const obj = node.getSecond();
     const prop = node.getThird();
     this.writeCallReceiver(obj, ctx, wr);
-    wr.out("->", false);
+    if ( this.cppCallReceiverIsValue(obj, ctx) && this.cppCallReceiverNeedsValue(obj, ctx) == false ) {
+      wr.out(".", false);
+    } else {
+      wr.out("->", false);
+    }
     this.WalkNode(prop, ctx, wr);
   };
   CreateLambdaCall (node, ctx, wr) {
@@ -37849,6 +38405,9 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
     if ( n.hasNewOper ) {
       return false;
     }
+    if ( this.cppReads.fnReads(fnDesc) ) {
+      return false;
+    }
     if ( n.expression ) {
       if ( n.hasFnCall ) {
         return false;
@@ -38018,6 +38577,35 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
     }
     return true;
   };
+  cppWriteCallArg (fnDesc, arg, n, ctx, wr) {
+    const strConst = this.cppStringConstArg(arg, n, ctx, wr);
+    if ( strConst.length > 0 ) {
+      wr.out(strConst, false);
+      return;
+    }
+    const tempCopy = this.cppNeedsCallTempCopy(fnDesc, arg, n, ctx);
+    let argRef = false;
+    if ( tempCopy == false ) {
+      if ( n.expression ) {
+        argRef = this.cppMutableRefParam(fnDesc, arg, ctx);
+      }
+    }
+    if ( tempCopy ) {
+      this.writeTypeDef(arg.nameNode, ctx, wr);
+      wr.out("(", false);
+    }
+    if ( argRef ) {
+      this.cppEmitArgRef(wr);
+      wr.out("rg_arg_ref(", false);
+    }
+    this.WalkNode(n, ctx, wr);
+    if ( argRef ) {
+      wr.out(")", false);
+    }
+    if ( tempCopy ) {
+      wr.out(")", false);
+    }
+  };
   writeFnCall (node, ctx, wr) {
     if ( node.hasFnCall ) {
       const fc = node.getFirst();
@@ -38043,28 +38631,7 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
           continue;
         }
         const n = givenArgs.children[i];
-        const tempCopy = this.cppNeedsCallTempCopy(fnDesc, arg, n, ctx);
-        let argRef = false;
-        if ( tempCopy == false ) {
-          if ( n.expression ) {
-            argRef = this.cppMutableRefParam(fnDesc, arg, ctx);
-          }
-        }
-        if ( tempCopy ) {
-          this.writeTypeDef(arg.nameNode, ctx, wr);
-          wr.out("(", false);
-        }
-        if ( argRef ) {
-          this.cppEmitArgRef(wr);
-          wr.out("rg_arg_ref(", false);
-        }
-        this.WalkNode(n, ctx, wr);
-        if ( argRef ) {
-          wr.out(")", false);
-        }
-        if ( tempCopy ) {
-          wr.out(")", false);
-        }
+        this.cppWriteCallArg(fnDesc, arg, n, ctx, wr);
       }
       ctx.unsetInExpr();
       wr.out(")", false);
@@ -38452,76 +39019,78 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
       wr.createTag("utilities");
       wr.out("", true);
       if ( ctx.hasCompilerFlag("native-fast-alloc") ) {
-        wr.out("// -native-fast-alloc: thread-local size-class freelist over the system", true);
-        wr.out("// allocator (32-byte classes up to 1024 bytes; memory is never returned", true);
-        wr.out("// to the OS - benchmark/tool builds only).", true);
+        wr.out("// -native-fast-alloc: blocks up to 1024 bytes come from 64 KB pages of one", true);
+        wr.out("// size each and go back to a list per thread and size (memory is never", true);
+        wr.out("// returned to the OS - benchmark/tool builds only). The pages lie in one", true);
+        wr.out("// reserved range, so delete finds the size from the address; anything", true);
+        wr.out("// outside it, and every block where there is no mmap, is malloc's.", true);
         wr.out("#include <cstdlib>", true);
         wr.out("#include <new>", true);
-        wr.out("#if defined(__APPLE__)", true);
-        wr.out("#include <malloc/malloc.h>", true);
-        wr.out("inline size_t rg_malloc_usable_size(void* p) { return malloc_size(p); }", true);
-        wr.out("#elif defined(__linux__) || defined(__GLIBC__)", true);
-        wr.out("#include <malloc.h>", true);
-        wr.out("inline size_t rg_malloc_usable_size(void* p) { return malloc_usable_size(p); }", true);
-        wr.out("#elif defined(__FreeBSD__) || defined(__DragonFly__)", true);
-        wr.out("#include <malloc_np.h>", true);
-        wr.out("inline size_t rg_malloc_usable_size(void* p) { return malloc_usable_size(p); }", true);
-        wr.out("#else", true);
-        wr.out("// Unknown host malloc: unsized delete will free instead of parking.", true);
-        wr.out("inline size_t rg_malloc_usable_size(void* p) { (void)p; return 0; }", true);
-        wr.out("#endif", true);
+        wr.out("#if (defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__)) && defined(__LP64__)", true);
+        wr.out("#include <sys/mman.h>", true);
+        wr.out("#include <atomic>", true);
         wr.out("namespace rgpool {", true);
-        wr.out("    const size_t NCLASS = 32;", true);
-        wr.out("    thread_local void* heads[NCLASS + 1] = {};", true);
-        wr.out("    inline void* take(size_t size) {", true);
-        wr.out("        if (size == 0 || size > 1024) { return NULL; }", true);
-        wr.out("        size_t cls = (size + 31) >> 5;", true);
-        wr.out("        void* h = heads[cls];", true);
-        wr.out("        if (h) { heads[cls] = *(void**)h; return h; }", true);
-        wr.out("        // parked blocks are classified by USABLE size (>= cls<<5 here)", true);
-        wr.out("        return std::malloc(cls << 5);", true);
+        wr.out("    const size_t NCLASS = 64, PAGE = 65536, SPAN = (size_t)1 << 36;", true);
+        wr.out("    struct Free { Free* next; };", true);
+        wr.out("    thread_local Free* heads[NCLASS + 1] = {};", true);
+        wr.out("    thread_local char* cur[NCLASS + 1] = {};", true);
+        wr.out("    thread_local char* stop[NCLASS + 1] = {};", true);
+        wr.out("    unsigned char kind[SPAN / PAGE];", true);
+        wr.out("    std::atomic<size_t> used{0};", true);
+        wr.out("    std::atomic<char*> base{nullptr};", true);
+        wr.out("    char* region() {", true);
+        wr.out("        static char* r = []() -> char* {", true);
+        wr.out("            void* p = mmap(nullptr, SPAN, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);", true);
+        wr.out("            if (p == MAP_FAILED) { return nullptr; }", true);
+        wr.out("            base = (char*)p;", true);
+        wr.out("            return (char*)p;", true);
+        wr.out("        }();", true);
+        wr.out("        return r;", true);
         wr.out("    }", true);
-        wr.out("    inline bool park(void* p, size_t size) {", true);
-        wr.out("        if (size == 0 || size > 1024) { return false; }", true);
-        wr.out("        size_t cls = (size + 31) >> 5;", true);
-        wr.out("        *(void**)p = heads[cls];", true);
-        wr.out("        heads[cls] = p;", true);
+        wr.out("    void* page(size_t cls) {", true);
+        wr.out("        char* r = region();", true);
+        wr.out("        if (!r) { return nullptr; }", true);
+        wr.out("        size_t n = used.fetch_add(1);", true);
+        wr.out("        if (n >= SPAN / PAGE) { used = SPAN / PAGE; return nullptr; }", true);
+        wr.out("        size_t size = cls << 4;", true);
+        wr.out("        char* p = r + n * PAGE;", true);
+        wr.out("        kind[n] = (unsigned char)cls;", true);
+        wr.out("        cur[cls] = p + size;", true);
+        wr.out("        stop[cls] = p + PAGE / size * size;", true);
+        wr.out("        return p;", true);
+        wr.out("    }", true);
+        wr.out("    inline void* take(size_t n) {", true);
+        wr.out("        if (n > (NCLASS << 4)) { return nullptr; }", true);
+        wr.out("        size_t cls = n ? (n + 15) >> 4 : 1;", true);
+        wr.out("        if (Free* h = heads[cls]) { heads[cls] = h->next; return h; }", true);
+        wr.out("        char* p = cur[cls];", true);
+        wr.out("        if (p != stop[cls]) { cur[cls] = p + (cls << 4); return p; }", true);
+        wr.out("        return page(cls);", true);
+        wr.out("    }", true);
+        wr.out("    inline bool give(void* p) {", true);
+        wr.out("        char* b = base.load(std::memory_order_relaxed);", true);
+        wr.out("        size_t off = (size_t)p - (size_t)b;", true);
+        wr.out("        if (!b || off >= SPAN) { return false; }", true);
+        wr.out("        Free*& h = heads[kind[off / PAGE]];", true);
+        wr.out("        ((Free*)p)->next = h;", true);
+        wr.out("        h = (Free*)p;", true);
         wr.out("        return true;", true);
         wr.out("    }", true);
         wr.out("}", true);
+        wr.out("#else", true);
+        wr.out("namespace rgpool {", true);
+        wr.out("    inline void* take(size_t) { return nullptr; }", true);
+        wr.out("    inline bool give(void*) { return false; }", true);
+        wr.out("}", true);
+        wr.out("#endif", true);
         wr.out("void* operator new(std::size_t n) {", true);
         wr.out("    void* p = rgpool::take(n);", true);
-        wr.out("    if (!p) { p = std::malloc(n); }", true);
+        wr.out("    if (!p) { p = std::malloc(n ? n : 1); }", true);
         wr.out("    if (!p) { throw std::bad_alloc(); }", true);
         wr.out("    return p;", true);
         wr.out("}", true);
-        wr.out("void operator delete(void* p) noexcept {", true);
-        wr.out("    // unsized form: classify by the block's usable size so these", true);
-        wr.out("    // deletions feed the pool too - take() only needs usable >= request", true);
-        wr.out("    if (p) {", true);
-        wr.out("        size_t u = rg_malloc_usable_size(p);", true);
-        wr.out("        size_t cls = u >> 5;", true);
-        wr.out("        if (cls >= 1 && cls <= rgpool::NCLASS) {", true);
-        wr.out("            *(void**)p = rgpool::heads[cls];", true);
-        wr.out("            rgpool::heads[cls] = p;", true);
-        wr.out("        } else {", true);
-        wr.out("            std::free(p);", true);
-        wr.out("        }", true);
-        wr.out("    }", true);
-        wr.out("}", true);
-        wr.out("void operator delete(void* p, std::size_t n) noexcept {", true);
-        wr.out("    (void)n;", true);
-        wr.out("    if (p) {", true);
-        wr.out("        size_t u = rg_malloc_usable_size(p);", true);
-        wr.out("        size_t cls = u >> 5;", true);
-        wr.out("        if (cls >= 1 && cls <= rgpool::NCLASS) {", true);
-        wr.out("            *(void**)p = rgpool::heads[cls];", true);
-        wr.out("            rgpool::heads[cls] = p;", true);
-        wr.out("        } else {", true);
-        wr.out("            std::free(p);", true);
-        wr.out("        }", true);
-        wr.out("    }", true);
-        wr.out("}", true);
+        wr.out("void operator delete(void* p) noexcept { if (p && !rgpool::give(p)) { std::free(p); } }", true);
+        wr.out("void operator delete(void* p, std::size_t) noexcept { if (p && !rgpool::give(p)) { std::free(p); } }", true);
         wr.out("", true);
       }
       if ( this.cppProgramUsesHash(ctx) ) {
@@ -38685,6 +39254,7 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
       wr.out("", true);
       wr.out("// header definitions", true);
       wr.createTag("c++TraitDefs");
+      this.strConstWr = wr.createTag("c++StringConsts");
       wr.createTag("c++CopyHeader");
       wr.createTag("c++Header");
       wr.out("", true);
@@ -82487,10 +83057,10 @@ class InflateHuffmanTable  {
     this.counts = [];
     this.symbols = [];
     this.maxBits = 0;
-    let i_27 = 0;
-    while (i_27 < 16) {
+    let i_28 = 0;
+    while (i_28 < 16) {
       this.counts.push(0);
-      i_27 = i_27 + 1;
+      i_28 = i_28 + 1;
     };
   }
   build (lengths, numSymbols) {
@@ -92661,8 +93231,8 @@ class RustParser  {
     this.limit = this.toks.length - 1;
     this.eofTok.kind = "eof";
     // Loop start
-    for ( let i_30 = 0; i_30 < this.lx.errors.length; i_30++) {
-      var e = this.lx.errors[i_30];
+    for ( let i_31 = 0; i_31 < this.lx.errors.length; i_31++) {
+      var e = this.lx.errors[i_31];
       this.errors.push(e);
     }
   }
@@ -111584,9 +112154,9 @@ operatorsOf.filter_43 = function(__self, cb) {
 operatorsOf.filter_48 = function(__self, cb) {
   let res_11 = [];
   // Loop start
-  for ( let i_28 = 0; i_28 < __self.length; i_28++) {
-    var it_18 = __self[i_28];
-    if ( cb(it_18, i_28) ) {
+  for ( let i_29 = 0; i_29 < __self.length; i_29++) {
+    var it_18 = __self[i_29];
+    if ( cb(it_18, i_29) ) {
       res_11.push(it_18);
     }
   }

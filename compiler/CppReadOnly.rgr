@@ -1,0 +1,161 @@
+; SPDX-License-Identifier: MIT
+
+; CppReadOnly.rgr
+;
+; Which code cannot change an object, a collection or a field. Two C++
+; questions come down to it, and both used to be answered with a copy:
+;
+;   def a:Value (itemAt keys i)   -> `const Value& a = keys.at(i);` is sound
+;                                    while nothing below it, and nothing it
+;                                    calls, can move or replace the element
+;   (Val.cmp((itemAt x i) b))     -> the callee's `const Value&` may bind the
+;                                    element itself for the same reason
+;
+; The list of operators is the short one of those known to read. Anything
+; else -- an assignment to more than a local name, `push`, a lambda, a call
+; that cannot be resolved or that can be overridden, a cycle of calls -- is
+; taken to write, which leaves the copy where it was.
+
+Import "RangerAppParamDesc.rgr"
+Import "RangerAppFunctionDesc.rgr"
+Import "RangerAppClassDesc.rgr"
+Import "./ast/CodeNode.rgr"
+
+class CppReadOnlyCode {
+
+  def readOps:[string:boolean]
+
+  Constructor () {
+    def names:string "if while for return def switch case default break continue = == != < > <= >= + - * / % && || ! ? charAt strlen itemAt array_length length null? !null? unwrap to_string to_int idiv substring indexOf has get startsWith endsWith contains not and or min max print"
+    for (strsplit names " ") n:string i {
+      set readOps n true
+    }
+  }
+
+  fn fnReads:boolean (fnDesc:RangerAppFunctionDesc) {
+    if (fnDesc.cpp_reads > 0) {
+      return (fnDesc.cpp_reads == 2)
+    }
+    fnDesc.cpp_reads = 1
+    if (fnDesc.is_lambda || (null? fnDesc.fnBody)) {
+      return false
+    }
+    if (fnDesc.is_static == false) {
+      ; a method that a subclass may replace is not known here
+      if (null? fnDesc.container_class) {
+        return false
+      }
+      def cl:RangerAppClassDesc (unwrap fnDesc.container_class)
+      if (cl.is_inherited || ((array_length cl.extends_classes) > 0) || cl.is_trait || cl.is_interface) {
+        return false
+      }
+    }
+    if (this.reads((unwrap fnDesc.fnBody))) {
+      fnDesc.cpp_reads = 2
+      return true
+    }
+    return false
+  }
+
+  ; `push out x` where `out` is this function's own list, made empty by its
+  ; `def`: no one else can see it.
+  fn fillsOwnList:boolean (node:CodeNode) {
+    def op:string (node.getVRefAt(0))
+    if ((op != "push") && (op != "set") && (op != "set_at") && (op != "clear")) {
+      return false
+    }
+    def target:CodeNode (node.getSecond())
+    if (target.expression || ((array_length target.ns) != 1) || (target.hasParamDesc == false)) {
+      return false
+    }
+    def p:RangerAppParamDesc (unwrap target.paramDesc)
+    return ((p.is_class_variable == false) && (p.varType != RangerContextVarType.FunctionParameter) && (p.init_cnt == 0) && (p.is_captured == false))
+  }
+
+  fn reads:boolean (node:CodeNode) {
+    if node.hasNewOper {
+      return false
+    }
+    if (node.hasFnCall || node.has_call) {
+      if (null? node.fnDesc) {
+        return false
+      }
+      if ((this.fnReads((unwrap node.fnDesc))) == false) {
+        return false
+      }
+      ; `(f (a b))`, `(call obj f (a b))`: the arguments are a list, which
+      ; looks like an expression with `a` for an operator
+      def argsAt:int 1
+      if node.has_call {
+        argsAt = 3
+        if ((this.reads((node.getSecond()))) == false) {
+          return false
+        }
+      }
+      if (argsAt < (array_length node.children)) {
+        def args:CodeNode (itemAt node.children argsAt)
+        for args.children arg:CodeNode i {
+          if ((this.reads(arg)) == false) {
+            return false
+          }
+        }
+      }
+      return true
+    }
+    if (node.expression && ((array_length node.children) > 1)) {
+      def head:CodeNode (node.getFirst())
+      if ((strlen head.vref) > 0) {
+        if ((has readOps head.vref) == false) {
+          if ((this.fillsOwnList(node)) == false) {
+            return false
+          }
+        }
+        if (head.vref == "=") {
+          def lhs:CodeNode (node.getSecond())
+          if (lhs.expression || ((array_length lhs.ns) != 1) || (lhs.hasParamDesc == false)) {
+            return false
+          }
+          def p:RangerAppParamDesc (unwrap lhs.paramDesc)
+          if p.is_class_variable {
+            return false
+          }
+        }
+      }
+    }
+    for node.children ch:CodeNode i {
+      if ((this.reads(ch)) == false) {
+        return false
+      }
+    }
+    return true
+  }
+
+  fn assigns:boolean (node:CodeNode name:string) {
+    if (node.expression && ((array_length node.children) > 1)) {
+      def op:string (node.getVRefAt(0))
+      if (((op == "=") || (op == "push") || (op == "set") || (op == "set_at") || (op == "clear")) && ((node.getVRefAt(1)) == name)) {
+        return true
+      }
+    }
+    for node.children ch:CodeNode i {
+      if (this.assigns(ch name)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  ; Does everything after child `idx` of this block only read, and leave the
+  ; variable `root` as it is?
+  fn restReads:boolean (block:CodeNode idx:int root:string) {
+    def i:int (idx + 1)
+    while (i < (array_length block.children)) {
+      def st:CodeNode (itemAt block.children i)
+      if (((this.reads(st)) == false) || (this.assigns(st root))) {
+        return false
+      }
+      i = (i + 1)
+    }
+    return true
+  }
+}

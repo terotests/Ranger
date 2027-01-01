@@ -3,6 +3,7 @@
 Import "EnumAnalysis.rgr"
 Import "TraitAnalysis.rgr"
 Import "CppValueAnalysis.rgr"
+Import "CppReadOnly.rgr"
 Import "ForLoopAnalysis.rgr"
 
 class RangerCppClassWriter {
@@ -51,6 +52,186 @@ class RangerCppClassWriter {
   ; aliased and held is a plain struct (CppValueClassAnalysis, which reads the
   ; verdict the Rust writer has been reading all along).
   def cppValues:CppValueClassAnalysis (new CppValueClassAnalysis())
+
+  ; Code that cannot change an object: a reference into one stays good there.
+  def cppReads:CppReadOnlyCode (new CppReadOnlyCode())
+
+  ; `this.isKw("select")`: the callee takes `const std::string&`, so a literal
+  ; argument made a std::string per call and threw it away. Each text is one
+  ; constant at the top of the file instead: text -> name.
+  def strConsts:[string:string]
+  def strConstCount:int 0
+  def strConstWr@(optional weak):CodeWriter
+
+  ; A literal argument for a `const std::string&` parameter.
+  fn cppStringConstArg:string (arg:RangerAppParamDesc n:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
+    if ((n.value_type != RangerNodeType.String) || n.expression || (null? strConstWr)) {
+      return ""
+    }
+    if ((this.cppReadonlyValueParam(arg)) == false) {
+      return ""
+    }
+    def tn:CodeNode (unwrap arg.nameNode)
+    if ((tn.type_name != "string") || (tn.value_type == RangerNodeType.Array) || (tn.value_type == RangerNodeType.Hash) || (this.cppIsRcStr(tn))) {
+      return ""
+    }
+    def text:string n.string_value
+    if (has strConsts text) {
+      return (unwrap (get strConsts text))
+    }
+    def name:string ("rg_str_" + (to_string strConstCount))
+    strConstCount = (strConstCount + 1)
+    set strConsts text name
+    def out:CodeWriter (unwrap strConstWr)
+    out.out((("static const std::string " + name) + " = ") false)
+    this.WriteScalarValue(n ctx out)
+    out.out(";" true)
+    return name
+  }
+
+  fn cppMentions:boolean (node:CodeNode name:string) {
+    if (node.vref == name) {
+      return true
+    }
+    if ((array_length node.ns) > 0) {
+      if ((itemAt node.ns 0) == name) {
+        return true
+      }
+    }
+    for node.children ch:CodeNode i {
+      if (this.cppMentions(ch name)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  ; `def t:Token (new Token)` ... `push toks t`, and nothing says `t` after
+  ; that: the list takes the value over instead of copying it. The last use
+  ; has to be a `push` or a plain assignment in the block of the `def`, so no
+  ; loop comes back to it.
+  fn cppMarkLastUse:void (p:RangerAppParamDesc node:CodeNode ctx:RangerAppWriterContext) {
+    if ((null? p.nameNode) || p.is_class_variable || p.is_captured || (null? node.parent)) {
+      return
+    }
+    ; a number moves as it copies
+    def own:CodeNode (unwrap p.nameNode)
+    if ((own.value_type != RangerNodeType.Array) && (own.value_type != RangerNodeType.Hash) && (own.type_name != "string") && ((ctx.isDefinedClass(own.type_name)) == false)) {
+      return
+    }
+    def name:string (node.getSecond()).vref
+    if ((strlen name) == 0) {
+      return
+    }
+    def block:CodeNode (unwrap node.parent)
+    def at:int (indexOf block.children node)
+    if (at < 0) {
+      return
+    }
+    def last:int -1
+    def i:int (at + 1)
+    while (i < (array_length block.children)) {
+      def st:CodeNode (itemAt block.children i)
+      if (this.cppMentions(st name)) {
+        last = i
+        ; a collection, or a place of the Rust lowering, may be a reference
+        ; into this value
+        if ((st.getVRefAt(0)) == "def") {
+          def dn:CodeNode (st.getSecond())
+          if ((dn.value_type == RangerNodeType.Array) || (dn.value_type == RangerNodeType.Hash) || (dn.hasFlag("place")) || (dn.hasFlag("borrow")) || (dn.hasFlag("refmut"))) {
+            return
+          }
+        }
+      }
+      i = (i + 1)
+    }
+    if (last < 0) {
+      return
+    }
+    def use:CodeNode (itemAt block.children last)
+    if ((array_length use.children) != 3) {
+      return
+    }
+    def op:string (use.getVRefAt(0))
+    if ((op != "push") && (op != "=")) {
+      return
+    }
+    def value:CodeNode (use.getThird())
+    if (value.expression || (value.vref != name) || ((array_length value.ns) > 1) || (this.cppMentions((use.getSecond()) name))) {
+      return
+    }
+    value.cpp_moved_here = true
+  }
+
+  ; `def a:Value (itemAt keys i)`, never assigned again: a `const Value&` when
+  ; the initializer is a place (a field, an element of one, what an optional
+  ; holds) and nothing in the rest of the block can change it. Objects behind
+  ; a pointer save a count up and down the same way.
+  fn cppLocalIsPlace:boolean (p:RangerAppParamDesc node:CodeNode ctx:RangerAppWriterContext) {
+    if ((null? p.nameNode) || (p.set_cnt > 0) || p.is_class_variable || p.is_captured || ((array_length node.children) != 3)) {
+      return false
+    }
+    def nn:CodeNode (unwrap p.nameNode)
+    if ((nn.hasFlag("optional")) || (nn.hasFlag("weak")) || (nn.value_type == RangerNodeType.Array) || (nn.value_type == RangerNodeType.Hash) || ((ctx.isDefinedClass(nn.type_name)) == false)) {
+      return false
+    }
+    def cl:RangerAppClassDesc (ctx.findClass(nn.type_name))
+    if (cl.is_union || cl.is_interface || cl.is_trait || cl.is_system || cl.is_template || cl.is_operator_class) {
+      return false
+    }
+    ; the methods of a value are not written `const`
+    if ((this.cppIsValueClass(cl ctx)) && ((array_length cl.methods) > 0)) {
+      return false
+    }
+    def init:CodeNode (node.getThird())
+    def place:CodeNode init
+    if init.expression {
+      if (((array_length init.children) < 2) || init.hasFnCall || init.has_call || init.hasNewOper) {
+        return false
+      }
+      def op:string (init.getVRefAt(0))
+      if ((op != "itemAt") && (op != "unwrap")) {
+        return false
+      }
+      place = (init.getSecond())
+    }
+    if (place.expression || (place.hasParamDesc == false) || (place.vref == "this")) {
+      return false
+    }
+    ; through an optional the writer hands out a copy, not the place
+    def segs:int (array_length place.nsp)
+    for place.nsp seg:RangerAppParamDesc si {
+      if ((si < (segs - 1)) && (!null? seg.nameNode)) {
+        def sn:CodeNode (unwrap seg.nameNode)
+        if (seg.is_optional || (sn.hasFlag("optional")) || (sn.hasFlag("weak"))) {
+          return false
+        }
+      }
+    }
+    ; a place of the same type: a parent or a weak field is another object
+    def pd:RangerAppParamDesc (unwrap place.paramDesc)
+    if (null? pd.nameNode) {
+      return false
+    }
+    def pn:CodeNode (unwrap pd.nameNode)
+    if ((pn.hasFlag("weak")) || (((pn.type_name == nn.type_name) || (pn.array_type == nn.type_name)) == false)) {
+      return false
+    }
+    def parent@(optional):CodeNode node.parent
+    if (null? parent) {
+      return false
+    }
+    def block:CodeNode (unwrap parent)
+    def at:int (indexOf block.children node)
+    if (at < 0) {
+      return false
+    }
+    if ((array_length place.ns) == 0) {
+      return false
+    }
+    ; `cur = l` under `def l (itemAt cur.args 0)` lets go of what holds it
+    return (cppReads.restReads(block at (itemAt place.ns 0)))
+  }
 
   ; Can a `for` be a range-`for`? The question is target-neutral and lives in
   ; ForLoopShape (compiler/ForLoopAnalysis.rgr); only the spelling below is C++.
@@ -1667,6 +1848,15 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
   }
 
   fn WriteVRef:void (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
+    if node.cpp_moved_here {
+      node.cpp_moved_here = false
+      wr.addImport("<utility>")
+      wr.out("std::move(" false)
+      this.WriteVRef(node ctx wr)
+      wr.out(")" false)
+      node.cpp_moved_here = true
+      return
+    }
     if (node.vref == "this") {
       ; std::dynamic_pointer_cast<RangerAppClassDesc>
 
@@ -1855,9 +2045,16 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
           }
         }
       }
+      def constPlace:boolean false
+      if (placeRef == false) {
+        constPlace = (this.cppLocalIsPlace((unwrap p) node ctx))
+      }
       if placeRef {
         wr.out("auto&&" false)
       } {
+        if constPlace {
+          cppBorrow = true
+        }
         if cppBorrow {
           wr.out("const " false)
         }
@@ -1903,6 +2100,9 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
       }
       if useCppRef {
         wr.out("&" false)
+      }
+      if ((useCppRef == false) && (placeRef == false) && (cppBorrow == false) && (cppRefMut == false)) {
+        this.cppMarkLastUse((unwrap p) node ctx)
       }
       wr.out(" " false)
       wr.out(p.compiledName false)
@@ -1999,6 +2199,13 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
       for args.children arg:CodeNode i {
         if (i > 0) {
           wr.out(", " false)
+        }
+        if (!null? node.fnDesc) {
+          def callee:RangerAppFunctionDesc (unwrap node.fnDesc)
+          if (i < (array_length callee.params)) {
+            this.cppWriteCallArg(callee (itemAt callee.params i) arg ctx wr)
+            continue
+          }
         }
         ; TODO: optionality check here ?
         this.WalkNode(arg ctx wr)
@@ -2509,7 +2716,12 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
       def obj:CodeNode (node.getSecond())
       def prop:CodeNode (node.getThird())
       this.writeCallReceiver(obj ctx wr)
-      wr.out('->' false)
+      ; `->` also reads through a std::optional of a value
+      if ((this.cppCallReceiverIsValue(obj ctx)) && ((this.cppCallReceiverNeedsValue(obj ctx)) == false)) {
+        wr.out('.' false)
+      } {
+        wr.out('->' false)
+      }
       this.WalkNode(prop ctx wr)
   }
 
@@ -3233,6 +3445,11 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
     if n.hasNewOper {
       return false
     }
+    ; the copy keeps the object alive while the callee replaces the place it
+    ; came from; a callee that only reads cannot
+    if (cppReads.fnReads(fnDesc)) {
+      return false
+    }
     if n.expression {
       if n.hasFnCall {
         return false
@@ -3438,6 +3655,41 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
     }
     return true
   }
+  ; one argument of a call: shared by `(f (a b))` and `(call obj f (a b))`, so
+  ; that both keep alive what the callee may replace
+  fn cppWriteCallArg:void (fnDesc:RangerAppFunctionDesc arg:RangerAppParamDesc n:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
+    def strConst:string (this.cppStringConstArg(arg n ctx wr))
+    if ((strlen strConst) > 0) {
+      wr.out(strConst false)
+      return
+    }
+    def tempCopy:boolean (this.cppNeedsCallTempCopy(fnDesc arg n ctx))
+    ; An argument written as an expression is a temporary — an array
+    ; literal, a call result — and a non-const reference parameter can not
+    ; bind one. rg_arg_ref passes an lvalue straight through, so only the
+    ; temporary case changes.
+    def argRef:boolean false
+    if (tempCopy == false) {
+      if n.expression {
+        argRef = (this.cppMutableRefParam(fnDesc arg ctx))
+      }
+    }
+    if tempCopy {
+      this.writeTypeDef((unwrap arg.nameNode) ctx wr)
+      wr.out("(" false)
+    }
+    if argRef {
+      this.cppEmitArgRef(wr)
+      wr.out("rg_arg_ref(" false)
+    }
+    this.WalkNode(n ctx wr)
+    if argRef {
+      wr.out(")" false)
+    }
+    if tempCopy {
+      wr.out(")" false)
+    }
+  }
   fn writeFnCall:void  (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
     if node.hasFnCall {
       def fc:CodeNode (node.getFirst())
@@ -3461,32 +3713,7 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
           continue
         }
         def n:CodeNode (itemAt givenArgs.children i)
-        def tempCopy:boolean (this.cppNeedsCallTempCopy(fnDesc arg n ctx))
-        ; An argument written as an expression is a temporary — an array
-        ; literal, a call result — and a non-const reference parameter can not
-        ; bind one. rg_arg_ref passes an lvalue straight through, so only the
-        ; temporary case changes.
-        def argRef:boolean false
-        if (tempCopy == false) {
-          if n.expression {
-            argRef = (this.cppMutableRefParam(fnDesc arg ctx))
-          }
-        }
-        if tempCopy {
-          this.writeTypeDef((unwrap arg.nameNode) ctx wr)
-          wr.out("(" false)
-        }
-        if argRef {
-          this.cppEmitArgRef(wr)
-          wr.out("rg_arg_ref(" false)
-        }
-        this.WalkNode(n ctx wr)
-        if argRef {
-          wr.out(")" false)
-        }
-        if tempCopy {
-          wr.out(")" false)
-        }
+        this.cppWriteCallArg(fnDesc arg n ctx wr)
       }
       ctx.unsetInExpr()
       wr.out(")" false)
@@ -3977,79 +4204,78 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
       wr.createTag("utilities")
       wr.out("" true)
       if (ctx.hasCompilerFlag("native-fast-alloc")) {
-        wr.out("// -native-fast-alloc: thread-local size-class freelist over the system" true)
-        wr.out("// allocator (32-byte classes up to 1024 bytes; memory is never returned" true)
-        wr.out("// to the OS - benchmark/tool builds only)." true)
+        wr.out("// -native-fast-alloc: blocks up to 1024 bytes come from 64 KB pages of one" true)
+        wr.out("// size each and go back to a list per thread and size (memory is never" true)
+        wr.out("// returned to the OS - benchmark/tool builds only). The pages lie in one" true)
+        wr.out("// reserved range, so delete finds the size from the address; anything" true)
+        wr.out("// outside it, and every block where there is no mmap, is malloc's." true)
         wr.out("#include <cstdlib>" true)
         wr.out("#include <new>" true)
-        ; malloc_usable_size lives in <malloc.h> on glibc; Apple exposes the same
-        ; idea as malloc_size in <malloc/malloc.h>. Emit both so Apple clang and
-        ; Homebrew/Linux g++ can build -native-fast-alloc output.
-        wr.out("#if defined(__APPLE__)" true)
-        wr.out("#include <malloc/malloc.h>" true)
-        wr.out("inline size_t rg_malloc_usable_size(void* p) { return malloc_size(p); }" true)
-        wr.out("#elif defined(__linux__) || defined(__GLIBC__)" true)
-        wr.out("#include <malloc.h>" true)
-        wr.out("inline size_t rg_malloc_usable_size(void* p) { return malloc_usable_size(p); }" true)
-        wr.out("#elif defined(__FreeBSD__) || defined(__DragonFly__)" true)
-        wr.out("#include <malloc_np.h>" true)
-        wr.out("inline size_t rg_malloc_usable_size(void* p) { return malloc_usable_size(p); }" true)
-        wr.out("#else" true)
-        wr.out("// Unknown host malloc: unsized delete will free instead of parking." true)
-        wr.out("inline size_t rg_malloc_usable_size(void* p) { (void)p; return 0; }" true)
-        wr.out("#endif" true)
+        wr.out("#if (defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__)) && defined(__LP64__)" true)
+        wr.out("#include <sys/mman.h>" true)
+        wr.out("#include <atomic>" true)
         wr.out("namespace rgpool {" true)
-        wr.out("    const size_t NCLASS = 32;" true)
-        wr.out("    thread_local void* heads[NCLASS + 1] = {};" true)
-        wr.out("    inline void* take(size_t size) {" true)
-        wr.out("        if (size == 0 || size > 1024) { return NULL; }" true)
-        wr.out("        size_t cls = (size + 31) >> 5;" true)
-        wr.out("        void* h = heads[cls];" true)
-        wr.out("        if (h) { heads[cls] = *(void**)h; return h; }" true)
-        wr.out("        // parked blocks are classified by USABLE size (>= cls<<5 here)" true)
-        wr.out("        return std::malloc(cls << 5);" true)
+        wr.out("    const size_t NCLASS = 64, PAGE = 65536, SPAN = (size_t)1 << 36;" true)
+        wr.out("    struct Free { Free* next; };" true)
+        wr.out("    thread_local Free* heads[NCLASS + 1] = {};" true)
+        wr.out("    thread_local char* cur[NCLASS + 1] = {};" true)
+        wr.out("    thread_local char* stop[NCLASS + 1] = {};" true)
+        wr.out("    unsigned char kind[SPAN / PAGE];" true)
+        wr.out("    std::atomic<size_t> used{0};" true)
+        wr.out("    std::atomic<char*> base{nullptr};" true)
+        wr.out("    char* region() {" true)
+        wr.out("        static char* r = []() -> char* {" true)
+        wr.out("            void* p = mmap(nullptr, SPAN, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);" true)
+        wr.out("            if (p == MAP_FAILED) { return nullptr; }" true)
+        wr.out("            base = (char*)p;" true)
+        wr.out("            return (char*)p;" true)
+        wr.out("        }();" true)
+        wr.out("        return r;" true)
         wr.out("    }" true)
-        wr.out("    inline bool park(void* p, size_t size) {" true)
-        wr.out("        if (size == 0 || size > 1024) { return false; }" true)
-        wr.out("        size_t cls = (size + 31) >> 5;" true)
-        wr.out("        *(void**)p = heads[cls];" true)
-        wr.out("        heads[cls] = p;" true)
+        wr.out("    void* page(size_t cls) {" true)
+        wr.out("        char* r = region();" true)
+        wr.out("        if (!r) { return nullptr; }" true)
+        wr.out("        size_t n = used.fetch_add(1);" true)
+        wr.out("        if (n >= SPAN / PAGE) { used = SPAN / PAGE; return nullptr; }" true)
+        wr.out("        size_t size = cls << 4;" true)
+        wr.out("        char* p = r + n * PAGE;" true)
+        wr.out("        kind[n] = (unsigned char)cls;" true)
+        wr.out("        cur[cls] = p + size;" true)
+        wr.out("        stop[cls] = p + PAGE / size * size;" true)
+        wr.out("        return p;" true)
+        wr.out("    }" true)
+        wr.out("    inline void* take(size_t n) {" true)
+        wr.out("        if (n > (NCLASS << 4)) { return nullptr; }" true)
+        wr.out("        size_t cls = n ? (n + 15) >> 4 : 1;" true)
+        wr.out("        if (Free* h = heads[cls]) { heads[cls] = h->next; return h; }" true)
+        wr.out("        char* p = cur[cls];" true)
+        wr.out("        if (p != stop[cls]) { cur[cls] = p + (cls << 4); return p; }" true)
+        wr.out("        return page(cls);" true)
+        wr.out("    }" true)
+        wr.out("    inline bool give(void* p) {" true)
+        wr.out("        char* b = base.load(std::memory_order_relaxed);" true)
+        wr.out("        size_t off = (size_t)p - (size_t)b;" true)
+        wr.out("        if (!b || off >= SPAN) { return false; }" true)
+        wr.out("        Free*& h = heads[kind[off / PAGE]];" true)
+        wr.out("        ((Free*)p)->next = h;" true)
+        wr.out("        h = (Free*)p;" true)
         wr.out("        return true;" true)
         wr.out("    }" true)
         wr.out("}" true)
+        wr.out("#else" true)
+        wr.out("namespace rgpool {" true)
+        wr.out("    inline void* take(size_t) { return nullptr; }" true)
+        wr.out("    inline bool give(void*) { return false; }" true)
+        wr.out("}" true)
+        wr.out("#endif" true)
         wr.out("void* operator new(std::size_t n) {" true)
         wr.out("    void* p = rgpool::take(n);" true)
-        wr.out("    if (!p) { p = std::malloc(n); }" true)
+        wr.out("    if (!p) { p = std::malloc(n ? n : 1); }" true)
         wr.out("    if (!p) { throw std::bad_alloc(); }" true)
         wr.out("    return p;" true)
         wr.out("}" true)
-        wr.out("void operator delete(void* p) noexcept {" true)
-        wr.out("    // unsized form: classify by the block's usable size so these" true)
-        wr.out("    // deletions feed the pool too - take() only needs usable >= request" true)
-        wr.out("    if (p) {" true)
-        wr.out("        size_t u = rg_malloc_usable_size(p);" true)
-        wr.out("        size_t cls = u >> 5;" true)
-        wr.out("        if (cls >= 1 && cls <= rgpool::NCLASS) {" true)
-        wr.out("            *(void**)p = rgpool::heads[cls];" true)
-        wr.out("            rgpool::heads[cls] = p;" true)
-        wr.out("        } else {" true)
-        wr.out("            std::free(p);" true)
-        wr.out("        }" true)
-        wr.out("    }" true)
-        wr.out("}" true)
-        wr.out("void operator delete(void* p, std::size_t n) noexcept {" true)
-        wr.out("    (void)n;" true)
-        wr.out("    if (p) {" true)
-        wr.out("        size_t u = rg_malloc_usable_size(p);" true)
-        wr.out("        size_t cls = u >> 5;" true)
-        wr.out("        if (cls >= 1 && cls <= rgpool::NCLASS) {" true)
-        wr.out("            *(void**)p = rgpool::heads[cls];" true)
-        wr.out("            rgpool::heads[cls] = p;" true)
-        wr.out("        } else {" true)
-        wr.out("            std::free(p);" true)
-        wr.out("        }" true)
-        wr.out("    }" true)
-        wr.out("}" true)
+        wr.out("void operator delete(void* p) noexcept { if (p && !rgpool::give(p)) { std::free(p); } }" true)
+        wr.out("void operator delete(void* p, std::size_t) noexcept { if (p && !rgpool::give(p)) { std::free(p); } }" true)
         wr.out("" true)
       }
       ; PLAN: the ordered map and its hashing go in only when the program
@@ -4243,6 +4469,7 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
       ; a behaviour-only trait used as a type becomes an abstract base, and a
       ; base has to be complete before the class that derives from it
       wr.createTag("c++TraitDefs")
+      strConstWr = (wr.createTag("c++StringConsts"))
       ; a @(copy) value class holds only scalars, and another class may hold
       ; it by value: it is defined before them all
       wr.createTag("c++CopyHeader")

@@ -37,6 +37,8 @@ class RangerAppFunctionDesc {
   def is_method:boolean false
   def is_static:boolean false
   def is_lambda false
+  ; CppReadOnlyCode: 0 not looked at, 1 may write (or is being looked at), 2 reads only
+  def cpp_reads:int 0
   def is_unsed false
   def is_called_from_main false
   def container_class:RangerAppClassDesc

@@ -51,8 +51,8 @@ describe("Rust borrows and Rc<String> on C++", () => {
 
     const dir = compile("cpp", "app.cpp");
     const code = fs.readFileSync(path.join(dir, "app.cpp"), "utf8");
-    expect(code).toMatch(/const std::shared_ptr<O>&\s+Lib::obj_at\(/);
-    expect(code).toMatch(/const std::shared_ptr<O>&\s+M::ob\(/);
+    expect(code).toMatch(/const O&\s+Lib::obj_at\(/);
+    expect(code).toMatch(/const O&\s+M::ob\(/);
     expect(code).toMatch(/auto&& rs__r\d+ = m->ob\(0\);/);
     expect(code).toContain("rg_rcvec texts;");
     expect(code).toContain("rg_rcstr src;");
