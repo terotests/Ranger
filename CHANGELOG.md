@@ -44,7 +44,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Rust: an object handed to a parameter the callee mutates takes `&mut`.**
   The callee's signature said `c: &mut Ctr`, but a method call wrote `&c` and
   the local stayed `let c`, so rustc refused both (E0308, E0596).
-
+- **Rust, C++: a local that names a collection is no longer a copy of it.**
+  Writes through `def out:int_buffer c.samples` were lost without a message
+  (ISSUES.md #107). Where a copy is kept because the path changes meaning in
+  scope, the compiler prints a warning.
+- **Rust: a buffer field passed to a mutating method is moved out for the
+  call** when the callee cannot reach the field, instead of cloned each time.
 - **Rust front-end: a loop left by two labelled exits checks both.** Only
   the last `break 'outer` / `continue 'outer` flag of a loop was tested after
   it, so an earlier one fell through to the code after the inner loop.

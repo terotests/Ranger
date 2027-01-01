@@ -1,0 +1,70 @@
+; One line per way to name a collection and write through the name.
+class Box {
+    def samples:int_buffer (int_buffer_alloc 2)
+    def d:double_buffer (double_buffer_alloc 2)
+    def by:buffer (buffer_alloc 2)
+    def arr:[int]
+    def m:[string:int]
+    def next:int_buffer (int_buffer_alloc 2)
+    fn own:void () {
+        def o:int_buffer samples
+        int_buffer_set o 1 5
+        def q:int_buffer this.samples
+        int_buffer_set q 0 (1 + (int_buffer_get q 0))
+    }
+    fn grow:void () {
+        def a:[int] arr
+        push a 3
+    }
+}
+class Main {
+    fn poke:void (b:int_buffer) {
+        int_buffer_set b 0 9
+    }
+    fn fill:void (out@(mutates):int_buffer) {
+        int_buffer_set out 0 4
+    }
+    sfn m@(main):void () {
+        def b:Box (new Box())
+        def o:int_buffer b.samples
+        int_buffer_set o 0 7
+        print ("field int " + (int_buffer_get b.samples 0))
+        def o2:double_buffer b.d
+        double_buffer_set o2 0 7.5
+        print ("field dbl " + (double_buffer_get b.d 0))
+        def o3:buffer b.by
+        buffer_set o3 0 7
+        print ("field buf " + (buffer_get b.by 0))
+        def o4:[int] b.arr
+        push o4 7
+        print ("field arr " + (array_length b.arr))
+        def o5:[string:int] b.m
+        set o5 "a" 7
+        if (has b.m "a") { print "field map 1" } { print "field map 0" }
+        b.own()
+        print ("own " + (int_buffer_get b.samples 1) + " " + (int_buffer_get b.samples 0))
+        b.grow()
+        print ("grow " + (array_length b.arr))
+        def l:int_buffer (int_buffer_alloc 2)
+        def l2:int_buffer l
+        int_buffer_set l2 0 7
+        print ("local " + (int_buffer_get l 0))
+        def w:Main (new Main())
+        w.poke(l)
+        print ("param " + (int_buffer_get l 0))
+        w.poke(b.samples)
+        print ("param field " + (int_buffer_get b.samples 0))
+        w.fill(l)
+        print ("mutates " + (int_buffer_get l 0))
+        w.fill(b.samples)
+        print ("mutates field " + (int_buffer_get b.samples 0))
+        int_buffer_fill o 3 0 1
+        print ("fill " + (int_buffer_get b.samples 0))
+        def list:[Box]
+        push list b
+        def e:Box (itemAt list 0)
+        def o6:int_buffer e.samples
+        int_buffer_set o6 0 77
+        print ("elem " + (int_buffer_get b.samples 0))
+    }
+}

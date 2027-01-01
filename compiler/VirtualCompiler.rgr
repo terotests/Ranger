@@ -10,6 +10,7 @@ Import "CmdParams.rgr"
 Import "RangerDocGenerator.rgr"
 Import "StaticAnalysis.rgr"
 Import "./check/CheckCache.rgr"
+Import "./alias/CollectionAlias.rgr"
 Import "RangerLLVMPipeline.rgr"
 Import "./frontend/rust/lower/RustLower.rgr"
 Import "./frontend/rust/cargo/RustCrateLoader.rgr"
@@ -1234,6 +1235,18 @@ class tester {
         res.errorMessage = "Errors during method collection phase"
         res.ctx = appCtx
         return res
+      }
+
+      ; A local that names a buffer, an array or a map somewhere else is that
+      ; collection, not a copy of it (SPEC_SEMANTICS 4.1). Rust and C++ hold
+      ; collections as values, so the local is read as its source there.
+      if ((the_lang == "rust") || (the_lang == "cpp")) {
+        def aliases:CollectionAlias (new CollectionAlias(appCtx))
+        aliases.cppTarget = (the_lang == "cpp")
+        aliases.run()
+        for aliases.warnings aliasWarning:string awi {
+          print ("  [WARN] " + aliasWarning)
+        }
       }
 
       flowParser.CreateCTTI( node appCtx (unwrap wr))

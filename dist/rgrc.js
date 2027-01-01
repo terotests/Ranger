@@ -38844,6 +38844,114 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
     }
   };
 }
+class FieldReachMethods  {
+  constructor() {
+    this.items = [];
+  }
+}
+class FieldReach  {
+  constructor() {
+    this.byName = {};
+    this.answers = {};
+  }
+  collect (ctx) {
+    const root = ctx.getRoot();
+    for( var i in root.definedClasses) {
+      if(root.definedClasses.hasOwnProperty(i)) {
+        var cl = root.definedClasses[i] 
+        // Loop start
+        for ( const m of cl.methods) {
+          this.add(m);
+        }
+        // Loop start
+        for ( const sm of cl.static_methods) {
+          this.add(sm);
+        }
+      }
+    };
+  };
+  add (m) {
+    if ( ( typeof(this.byName[m.name] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.byName, m.name) ) == false ) {
+      this.byName[m.name] = new FieldReachMethods();
+    }
+    const list = ( Object.prototype.hasOwnProperty.call(this.byName, m.name) ? this.byName[m.name] : undefined );
+    list.items.push(m);
+  };
+  reaches (method, field) {
+    const key = (method + ".") + field;
+    if ( ( typeof(this.answers[key] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.answers, key) ) ) {
+      return ( Object.prototype.hasOwnProperty.call(this.answers, key) ? this.answers[key] : undefined );
+    }
+    let visited = [];
+    const res = this.methodTouches(method, field, visited);
+    this.answers[key] = res;
+    return res;
+  };
+  methodTouches (method, field, visited) {
+    if ( visited.indexOf(method) >= 0 ) {
+      return false;
+    }
+    visited.push(method);
+    if ( ( typeof(this.byName[method] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.byName, method) ) == false ) {
+      return true;
+    }
+    const list = ( Object.prototype.hasOwnProperty.call(this.byName, method) ? this.byName[method] : undefined );
+    // Loop start
+    for ( const m of list.items) {
+      if ( (m.fnBody == null) ) {
+        return true;
+      }
+      if ( this.nodeTouches(m.fnBody, field, visited) ) {
+        return true;
+      }
+    }
+    return false;
+  };
+  nodeTouches (n, field, visited) {
+    if ( n.vref == field ) {
+      return true;
+    }
+    // Loop start
+    for ( const part of n.ns) {
+      if ( part == field ) {
+        return true;
+      }
+    }
+    if ( n.has_lambda || n.has_lambda_call ) {
+      return true;
+    }
+    const cnt = n.children.length;
+    if ( cnt > 0 ) {
+      const first = n.children[0];
+      if ( first.vref == "new" ) {
+        return true;
+      }
+      if ( n.hasFnCall || n.has_call ) {
+        let callee = first.vref;
+        if ( first.ns.length > 0 ) {
+          callee = first.ns[(first.ns.length - 1)];
+        }
+        if ( n.has_call ) {
+          if ( cnt < 3 ) {
+            return true;
+          }
+          const nameN = n.children[2];
+          callee = nameN.vref;
+        }
+        if ( this.methodTouches(callee, field, visited) ) {
+          return true;
+        }
+      }
+    }
+    // Loop start
+    for ( const c of n.children) {
+      if ( this.nodeTouches(c, field, visited) ) {
+        return true;
+      }
+    }
+    return false;
+  };
+}
 class MethodCallList  {
   constructor() {
     this.calls = [];
@@ -38865,6 +38973,8 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
     this.rust_lhs_is_receiver = false;
     this.rust_writing_return_type = false;
     this.rust_receiverless_method = false;
+    this.rust_field_reach = undefined;
+    this.rust_hoist_guarded = false;
     this.rust_trait_self_is_handle = false;
     this.rust_receiver_mut_known = false;     /* note: unused */
     this.rust_emit_class_name = "";
@@ -41534,6 +41644,9 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                 }
               }
               if ( ((v_type_2 == 10 || v_type_2 == 6) || v_type_2 == 16) || v_type_2 == 17 ) {
+                should_clone_vardef = true;
+              }
+              if ( v_type_2 == 7 || v_type_2 == 18 ) {
                 should_clone_vardef = true;
               }
             }
@@ -44435,6 +44548,21 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
               tempWriteback.push("");
               continue;
             }
+            if ( needsMutDecl && this.rustArgCanBeTaken(node, argIdx, ctx) ) {
+              wr.out("std::mem::take(&mut ", false);
+              const tkCell = this.rustCellFieldDesc(argNode);
+              if ( (typeof(tkCell) !== "undefined" && tkCell != null )  ) {
+                wr.out("*", false);
+              }
+              ctx.setInExpr();
+              ctx.setInLhs();
+              this.WalkNode(argNode, ctx, wr);
+              ctx.unsetInLhs();
+              ctx.unsetInExpr();
+              wr.out(");", true);
+              tempWriteback.push(tmpName);
+              continue;
+            }
             ctx.setInExpr();
             this.WalkNode(argNode, ctx, wr);
             ctx.unsetInExpr();
@@ -44695,6 +44823,12 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
           var wbName = tempWriteback[wbi];
           if ( wbName.length > 0 ) {
             const wbArg = givenArgs.children[wbi];
+            const wbCell = this.rustCellFieldDesc(wbArg);
+            if ( (typeof(wbCell) !== "undefined" && wbCell != null )  ) {
+              if ( this.rustCellIsCollection(wbCell) ) {
+                wr.out("*", false);
+              }
+            }
             ctx.setInExpr();
             ctx.setInLhs();
             this.WalkNode(wbArg, ctx, wr);
@@ -45804,6 +45938,9 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
         }
       }
       if ( this.isSelfMethodCall(real) ) {
+        if ( this.rust_hoist_guarded == false ) {
+          this.rustHoistReadsThroughArgs(real, ctx, wr);
+        }
         return;
       }
     }
@@ -45885,12 +46022,100 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
         }
       }
     }
+    const wasGuarded = this.rust_hoist_guarded;
+    const shortCircuit = real.isFirstVref("&&") || real.isFirstVref("||");
     // Loop start
-    for ( const ch of real.children) {
+    for ( let chI = 0; chI < real.children.length; chI++) {
+      var ch = real.children[chI];
+      if ( shortCircuit && chI > 1 ) {
+        this.rust_hoist_guarded = true;
+      }
       if ( this.rustNodeIsLambda(ch) == false ) {
         this.rustExtractSelfCallConflicts(ch, ctx, wr);
       }
     }
+    this.rust_hoist_guarded = wasGuarded;
+  };
+  rustHoistReadsThroughArgs (real, ctx, wr) {
+    const args = real.getSecond();
+    // Loop start
+    for ( let hi = 0; hi < args.children.length; hi++) {
+      var handle = args.children[hi];
+      const h = this.rustUnwrapParens(handle);
+      if ( (h.expression == false && h.ns.length == 1) && h.vref != "this" ) {
+        // Loop start
+        for ( let ai = 0; ai < args.children.length; ai++) {
+          var arg = args.children[ai];
+          const a = this.rustUnwrapParens(arg);
+          let skip = this.rustNodeIsLambda(a);
+          if ( (ai == hi || a.children.length == 0) || arg.rust_use_tmpvar.length > 0 ) {
+            skip = true;
+          }
+          if ( this.rustArgIsOutParam(real, ai) ) {
+            skip = true;
+          }
+          if ( skip == false ) {
+            if ( this.rustExprReadsThrough(a, h.vref) ) {
+              const tmp = ctx.rustGetTempVar();
+              wr.out(("let " + tmp) + " = ", false);
+              ctx.setInExpr();
+              this.WalkNode(a, ctx, wr);
+              ctx.unsetInExpr();
+              wr.out(";", true);
+              arg.rust_use_tmpvar = tmp;
+            }
+          }
+        }
+      }
+    }
+  };
+  rustArgCanBeTaken (node, idx, ctx) {
+    const args = node.getSecond();
+    const arg = args.children[idx];
+    if ( arg.expression ) {
+      return false;
+    }
+    if ( arg.hasParamDesc == false ) {
+      return false;
+    }
+    const p = arg.paramDesc;
+    if ( p.is_class_variable == false || p.is_optional ) {
+      return false;
+    }
+    const nnO = p.nameNode;
+    if ( (nnO == null) ) {
+      return false;
+    }
+    const nn = nnO;
+    let plainVec = nn.array_type.length > 0 && nn.key_type.length == 0;
+    if ( (nn.type_name == "buffer" || nn.type_name == "int_buffer") || nn.type_name == "double_buffer" ) {
+      plainVec = true;
+    }
+    if ( plainVec == false ) {
+      return false;
+    }
+    let reach = new FieldReach();
+    if ( (this.rust_field_reach == null) ) {
+      reach.collect(ctx);
+      this.rust_field_reach = reach;
+    } else {
+      reach = this.rust_field_reach;
+    }
+    let visited = [];
+    // Loop start
+    for ( let oi = 0; oi < args.children.length; oi++) {
+      var other = args.children[oi];
+      if ( oi != idx ) {
+        if ( reach.nodeTouches(other, p.name, visited) ) {
+          return false;
+        }
+      }
+    }
+    const fc = node.getFirst();
+    if ( fc.ns.length == 0 ) {
+      return false;
+    }
+    return reach.reaches(fc.ns[(fc.ns.length - 1)], p.name) == false;
   };
   rustTailBorrowsLocal (node) {
     if ( node.ns.length >= 2 ) {
@@ -46515,6 +46740,34 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
     }
     return false;
   };
+  rustExprMentionsHandle (node, name) {
+    if ( node.ns.length == 0 ) {
+      return false;
+    }
+    const mhFirst = node.ns[0];
+    if ( mhFirst == name ) {
+      return true;
+    }
+    if ( mhFirst == "this" && node.ns.length > 1 ) {
+      return node.ns[1] == name;
+    }
+    return false;
+  };
+  rustContainsCall (node) {
+    if ( this.rustNodeIsLambda(node) ) {
+      return false;
+    }
+    if ( node.hasFnCall || node.has_call ) {
+      return true;
+    }
+    // Loop start
+    for ( const ch of node.children) {
+      if ( this.rustContainsCall(ch) ) {
+        return true;
+      }
+    }
+    return false;
+  };
   rustArgIsOutParam (node, idx) {
     if ( (node.fnDesc == null) ) {
       return false;
@@ -46557,6 +46810,10 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
     if ( bosLen >= 2 ) {
       if ( bosTarget.ns[0] != "this" ) {
         bosHandle = bosTarget.ns[0];
+      } else {
+        if ( bosLen >= 3 ) {
+          bosHandle = bosTarget.ns[1];
+        }
       }
     }
     if ( bosOwn == false && bosHandle.length == 0 ) {
@@ -46616,6 +46873,20 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                 }
               }
             }
+          }
+        }
+        if ( bosHoist == false && bosHandle.length > 0 ) {
+          if ( bosReal.children.length == 0 && bosReal.ns.length >= 2 ) {
+            if ( this.rustExprMentionsHandle(bosReal, bosHandle) ) {
+              if ( bosReal.hasParamDesc ) {
+                if ( this.rustFieldIsCopyScalar(bosReal.paramDesc, ctx) ) {
+                  bosHoist = true;
+                }
+              }
+            }
+          }
+          if ( this.rustContainsCall(bosReal) ) {
+            bosHoist = true;
           }
         }
         if ( bosHoist ) {
@@ -90569,6 +90840,622 @@ CheckCache.hashText = function(s) {
   };
   return (((n).toString()) + "-") + ((((h1).toString()) + "-") + ((h2).toString()));
 };
+class CollectionAlias  {
+  constructor(c) {
+    this.ctx = undefined;
+    this.cppTarget = false;
+    this.replaced = 0;
+    this.warnings = [];
+    this.byName = {};
+    this.fieldKinds = {};
+    this.envNames = [];
+    this.envKinds = [];
+    this.envAlias = [];
+    this.ctx = c;
+  }
+  run () {
+    const root = this.ctx.getRoot();
+    for( var i in root.definedClasses) {
+      if(root.definedClasses.hasOwnProperty(i)) {
+        var cl = root.definedClasses[i] 
+        this.collectClass(cl);
+      }
+    };
+    for( var i2 in root.definedClasses) {
+      if(root.definedClasses.hasOwnProperty(i2)) {
+        var cl2 = root.definedClasses[i2] 
+        // Loop start
+        for ( const m of cl2.methods) {
+          this.runFunction(m);
+        }
+        // Loop start
+        for ( const sm of cl2.static_methods) {
+          this.runFunction(sm);
+        }
+        if ( (typeof(cl2.constructor_fn) !== "undefined" && cl2.constructor_fn != null )  ) {
+          this.runFunction(cl2.constructor_fn);
+        }
+      }
+    };
+  };
+  collectClass (cl) {
+    // Loop start
+    for ( const v of cl.variables) {
+      let kind = "?";
+      if ( (typeof(v.nameNode) !== "undefined" && v.nameNode != null )  ) {
+        const n = v.nameNode;
+        kind = this.kindOf(n);
+        if ( (typeof(v.node) !== "undefined" && v.node != null )  ) {
+          const dn = v.node;
+          if ( this.isBufferKind(kind) && dn.children.length < 3 ) {
+            kind = "?";
+          }
+        }
+      }
+      if ( ( typeof(this.fieldKinds[v.name] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.fieldKinds, v.name) ) ) {
+        if ( ( Object.prototype.hasOwnProperty.call(this.fieldKinds, v.name) ? this.fieldKinds[v.name] : undefined ) != kind ) {
+          this.fieldKinds[v.name] = "?";
+        }
+      } else {
+        this.fieldKinds[v.name] = kind;
+      }
+    }
+    // Loop start
+    for ( const m of cl.methods) {
+      this.addMethod(m);
+    }
+    // Loop start
+    for ( const sm of cl.static_methods) {
+      this.addMethod(sm);
+    }
+  };
+  addMethod (m) {
+    if ( ( typeof(this.byName[m.name] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.byName, m.name) ) == false ) {
+      this.byName[m.name] = new CollectionAliasMethods();
+    }
+    const list = ( Object.prototype.hasOwnProperty.call(this.byName, m.name) ? this.byName[m.name] : undefined );
+    list.items.push(m);
+  };
+  isBufferKind (kind) {
+    if ( kind == "buffer" ) {
+      return true;
+    }
+    if ( kind == "int_buffer" ) {
+      return true;
+    }
+    if ( kind == "double_buffer" ) {
+      return true;
+    }
+    return false;
+  };
+  kindOf (n) {
+    if ( n.hasFlag("optional") ) {
+      return "?";
+    }
+    if ( n.hasFlag("weak") ) {
+      return "?";
+    }
+    if ( n.key_type.length > 0 ) {
+      return ((("[" + n.key_type) + ":") + n.array_type) + "]";
+    }
+    if ( n.array_type.length > 0 ) {
+      return ("[" + n.array_type) + "]";
+    }
+    if ( this.isBufferKind(n.type_name) ) {
+      return n.type_name;
+    }
+    return "?";
+  };
+  runFunction (m) {
+    if ( (m.fnBody == null) ) {
+      return;
+    }
+    let before = -1;
+    while (before != this.replaced) {
+      before = this.replaced;
+      this.envNames.length = 0;
+      this.envKinds.length = 0;
+      this.envAlias.length = 0;
+      // Loop start
+      for ( const p of m.params) {
+        this.envNames.push(p.name);
+        this.envAlias.push(true);
+        if ( (p.nameNode == null) ) {
+          this.envKinds.push("?");
+        } else {
+          this.envKinds.push(this.kindOf(p.nameNode));
+        }
+      }
+      this.walk(m.fnBody);
+    };
+  };
+  isDef (n) {
+    if ( n.children.length < 2 ) {
+      return false;
+    }
+    const first = n.children[0];
+    if ( first.vref == "def" || first.vref == "let" ) {
+      return true;
+    }
+    return false;
+  };
+  plain (n) {
+    if ( (n.expression && n.is_block_node == false) && n.children.length == 1 ) {
+      const only = n.children[0];
+      if ( only.vref.length > 0 ) {
+        return only;
+      }
+    }
+    return n;
+  };
+  walk (node) {
+    const depth = this.envNames.length;
+    let i = 0;
+    while (i < node.children.length) {
+      const st = node.children[i];
+      let gone = false;
+      let fromPath = false;
+      if ( this.isDef(st) ) {
+        const nameN = st.children[1];
+        let kind = this.kindOf(nameN);
+        if ( st.children.length == 3 && nameN.vref.length > 0 ) {
+          const value = this.plain(st.children[2]);
+          const from = this.pathKind(value);
+          if ( from != "?" ) {
+            fromPath = true;
+            if ( nameN.type_name.length == 0 && nameN.array_type.length == 0 ) {
+              if ( nameN.hasFlag("optional") == false ) {
+                kind = from;
+              }
+            }
+            if ( from == kind ) {
+              gone = this.tryReplace(
+                node,
+                i,
+                nameN.vref,
+                value,
+                kind,
+                this.declaredSince(value.vref, depth)
+              );
+            }
+          }
+        }
+        if ( gone == false ) {
+          this.envNames.push(nameN.vref);
+          this.envKinds.push(kind);
+          this.envAlias.push(fromPath);
+        }
+      }
+      if ( gone ) {
+        node.children.splice(i, 1).pop();
+        this.replaced = this.replaced + 1;
+      } else {
+        this.walk(st);
+        i = i + 1;
+      }
+    };
+    while (this.envNames.length > depth) {
+      this.envNames.splice(this.envNames.length - 1, 1).pop();
+      this.envKinds.splice(this.envKinds.length - 1, 1).pop();
+      this.envAlias.splice(this.envAlias.length - 1, 1).pop();
+    };
+  };
+  pathKind (value) {
+    if ( value.expression ) {
+      return "?";
+    }
+    if ( value.vref.length == 0 ) {
+      return "?";
+    }
+    const parts = value.vref.split(".");
+    const cnt = parts.length;
+    const rootName = parts[0];
+    let e = this.envNames.length - 1;
+    while (e >= 0) {
+      if ( this.envNames[e] == rootName ) {
+        if ( cnt == 1 ) {
+          return this.envKinds[e];
+        }
+        return this.fieldKind(parts[(cnt - 1)]);
+      }
+      e = e - 1;
+    };
+    if ( rootName != "this" ) {
+      if ( ( typeof(this.fieldKinds[rootName] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.fieldKinds, rootName) ) == false ) {
+        return "?";
+      }
+      if ( this.ctx.isDefinedClass(rootName) ) {
+        return "?";
+      }
+    } else {
+      if ( cnt == 1 ) {
+        return "?";
+      }
+    }
+    return this.fieldKind(parts[(cnt - 1)]);
+  };
+  declaredSince (name, depth) {
+    let e = this.envNames.length - 1;
+    while (e >= depth) {
+      if ( this.envNames[e] == name ) {
+        return this.envAlias[e] == false;
+      }
+      e = e - 1;
+    };
+    return false;
+  };
+  fieldKind (name) {
+    if ( ( typeof(this.fieldKinds[name] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.fieldKinds, name) ) ) {
+      return ( Object.prototype.hasOwnProperty.call(this.fieldKinds, name) ? this.fieldKinds[name] : undefined );
+    }
+    return "?";
+  };
+  tryReplace (block, at, name, value, kind, sameBlock) {
+    const u = new CollectionAliasUse();
+    u.name = name;
+    u.parts = value.vref.split(".");
+    let i = at + 1;
+    while (i < block.children.length) {
+      this.scan(block.children[i], u, false);
+      i = i + 1;
+    };
+    if ( u.written == false ) {
+      return false;
+    }
+    if ( sameBlock && u.sourceSeen == false ) {
+      return false;
+    }
+    if ( u.blocked ) {
+      if ( this.cppTarget && this.isBufferKind(kind) == false ) {
+        return false;
+      }
+      const st = block.children[at];
+      const where = ((st.getFilename() + ":") + ((st.getLine() + 1).toString())) + " ";
+      const text = (((((where + "`") + name) + "` is a copy of `") + value.vref) + "` on this target, writes through it may not reach the source: ") + u.why;
+      if ( this.warnings.indexOf(text) < 0 ) {
+        this.warnings.push(text);
+      }
+      return false;
+    }
+    i = at + 1;
+    while (i < block.children.length) {
+      this.rename(block.children[i], name, value);
+      i = i + 1;
+    };
+    return true;
+  };
+  rename (n, name, value) {
+    if ( n.vref == name ) {
+      n.vref = value.vref;
+      n.ns = value.vref.split(".");
+    }
+    // Loop start
+    for ( const c of n.children) {
+      this.rename(c, name, value);
+    }
+  };
+  block (u, why) {
+    if ( u.blocked == false ) {
+      u.blocked = true;
+      u.why = why;
+    }
+  };
+  isAssign (n) {
+    if ( n.children.length < 3 ) {
+      return false;
+    }
+    const a = n.children[0];
+    const b = n.children[1];
+    return a.vref == "=" || b.vref == "=";
+  };
+  assignTarget (n) {
+    const a = n.children[0];
+    if ( a.vref == "=" ) {
+      return this.plain(n.children[1]);
+    }
+    return this.plain(a);
+  };
+  isWriteOp (n) {
+    if ( n == "buffer_set" ) {
+      return true;
+    }
+    if ( n == "int_buffer_set" ) {
+      return true;
+    }
+    if ( n == "double_buffer_set" ) {
+      return true;
+    }
+    if ( n == "buffer_fill" ) {
+      return true;
+    }
+    if ( n == "int_buffer_fill" ) {
+      return true;
+    }
+    if ( n == "double_buffer_fill" ) {
+      return true;
+    }
+    if ( n == "buffer_copy" ) {
+      return true;
+    }
+    if ( n == "int_buffer_copy" ) {
+      return true;
+    }
+    if ( n == "double_buffer_copy" ) {
+      return true;
+    }
+    if ( n == "push" ) {
+      return true;
+    }
+    if ( n == "pushString" ) {
+      return true;
+    }
+    if ( n == "set" ) {
+      return true;
+    }
+    if ( n == "set_at" ) {
+      return true;
+    }
+    if ( n == "put" ) {
+      return true;
+    }
+    if ( n == "insert" ) {
+      return true;
+    }
+    if ( n == "clear" ) {
+      return true;
+    }
+    if ( n == "map_clear" ) {
+      return true;
+    }
+    if ( n == "remove" ) {
+      return true;
+    }
+    if ( n == "remove_index" ) {
+      return true;
+    }
+    if ( n == "removeIndex" ) {
+      return true;
+    }
+    if ( n == "removeFirst" ) {
+      return true;
+    }
+    if ( n == "removeLast" ) {
+      return true;
+    }
+    if ( n == "array_extract" ) {
+      return true;
+    }
+    return false;
+  };
+  scan (n, u, inLambda) {
+    let lambda = inLambda;
+    if ( n.vref == u.name ) {
+      if ( inLambda ) {
+        this.block(u, "a function value uses it");
+      }
+    }
+    if ( n.vref == u.parts[0] ) {
+      u.sourceSeen = true;
+    }
+    if ( n.ns.length > 1 ) {
+      if ( n.ns[0] == u.name ) {
+        this.block(u, "it is used as a receiver");
+      }
+      if ( n.ns[0] == u.parts[0] ) {
+        u.sourceSeen = true;
+      }
+    }
+    const cnt = n.children.length;
+    if ( cnt > 0 ) {
+      const first = n.children[0];
+      if ( first.vref == "fn" || first.vref == "fun" ) {
+        lambda = true;
+      }
+      if ( this.isDef(n) || first.vref == "for" ) {
+        this.scanNames(n, u);
+      }
+      if ( this.isAssign(n) ) {
+        const left = this.assignTarget(n);
+        if ( left.vref == u.name ) {
+          this.block(u, "it is assigned again");
+        }
+        if ( this.assignBreaksPath(left.vref, u.parts, true) ) {
+          this.block(u, ("`" + left.vref) + "` is assigned while it is in scope");
+        }
+      }
+      if ( cnt > 1 ) {
+        const second = n.children[1];
+        if ( this.isWriteOp(first.vref) ) {
+          const target = this.plain(second);
+          if ( target.vref == u.name ) {
+            u.written = true;
+          }
+          if ( this.samePlace(target.vref, u.parts) ) {
+            u.written = true;
+          }
+        }
+        if ( first.ns.length > 1 ) {
+          const callee = first.ns[(first.ns.length - 1)];
+          let visited = [];
+          if ( this.calleeAssigns(callee, u.parts, visited) ) {
+            this.block(u, ("`" + callee) + "` assigns a part of that path");
+          }
+          // Loop start
+          for ( let ai = 0; ai < second.children.length; ai++) {
+            var arg = second.children[ai];
+            const argN = this.plain(arg);
+            if ( argN.vref == u.name ) {
+              let seen = [];
+              if ( this.calleeWrites(callee, ai, seen) ) {
+                u.written = true;
+              }
+            }
+          }
+        }
+      }
+    }
+    // Loop start
+    for ( const c of n.children) {
+      this.scan(c, u, lambda);
+    }
+  };
+  scanNames (n, u) {
+    const first = n.children[0];
+    let i = 1;
+    let to = 2;
+    if ( first.vref == "for" ) {
+      i = 2;
+      to = n.children.length - 1;
+    }
+    while (i < to) {
+      const d = n.children[i];
+      if ( d.vref.length > 0 ) {
+        if ( d.vref == u.name || d.vref == u.parts[0] ) {
+          this.block(u, ("`" + d.vref) + "` is declared again in its scope");
+        }
+      }
+      i = i + 1;
+    };
+  };
+  assignBreaksPath (left, parts, sameScope) {
+    if ( left.length == 0 ) {
+      return false;
+    }
+    const l = left.split(".");
+    const last = l[(l.length - 1)];
+    // Loop start
+    for ( let i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      if ( p == last ) {
+        if ( sameScope ) {
+          return true;
+        }
+        if ( i > 0 || ( typeof(this.fieldKinds[p] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.fieldKinds, p) ) ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  samePlace (path, parts) {
+    if ( path.length == 0 ) {
+      return false;
+    }
+    const l = path.split(".");
+    const a = l[(l.length - 1)];
+    const b = parts[(parts.length - 1)];
+    return a == b;
+  };
+  calleeAssigns (name, parts, visited) {
+    if ( visited.indexOf(name) >= 0 ) {
+      return false;
+    }
+    visited.push(name);
+    if ( ( typeof(this.byName[name] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.byName, name) ) == false ) {
+      return false;
+    }
+    const list = ( Object.prototype.hasOwnProperty.call(this.byName, name) ? this.byName[name] : undefined );
+    // Loop start
+    for ( const m of list.items) {
+      if ( (typeof(m.fnBody) !== "undefined" && m.fnBody != null )  ) {
+        if ( this.bodyAssigns(m.fnBody, parts, visited) ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  bodyAssigns (n, parts, visited) {
+    if ( this.isAssign(n) ) {
+      const left = this.assignTarget(n);
+      if ( this.assignBreaksPath(left.vref, parts, false) ) {
+        return true;
+      }
+    }
+    if ( n.children.length > 1 ) {
+      const first = n.children[0];
+      if ( first.ns.length > 1 ) {
+        if ( this.calleeAssigns(first.ns[(first.ns.length - 1)], parts, visited) ) {
+          return true;
+        }
+      }
+    }
+    // Loop start
+    for ( const c of n.children) {
+      if ( this.bodyAssigns(c, parts, visited) ) {
+        return true;
+      }
+    }
+    return false;
+  };
+  calleeWrites (name, idx, visited) {
+    const key = (name + "/") + ((idx).toString());
+    if ( visited.indexOf(key) >= 0 ) {
+      return false;
+    }
+    visited.push(key);
+    if ( ( typeof(this.byName[name] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.byName, name) ) == false ) {
+      return false;
+    }
+    const list = ( Object.prototype.hasOwnProperty.call(this.byName, name) ? this.byName[name] : undefined );
+    // Loop start
+    for ( const m of list.items) {
+      if ( idx < m.params.length && ((typeof(m.fnBody) !== "undefined" && m.fnBody != null ) ) ) {
+        const p = m.params[idx];
+        if ( this.bodyWrites(m.fnBody, p.name, visited) ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  bodyWrites (n, name, visited) {
+    if ( n.children.length > 1 ) {
+      const first = n.children[0];
+      const second = n.children[1];
+      if ( this.isWriteOp(first.vref) ) {
+        const target = this.plain(second);
+        if ( target.vref == name ) {
+          return true;
+        }
+      }
+      if ( first.ns.length > 1 ) {
+        // Loop start
+        for ( let ai = 0; ai < second.children.length; ai++) {
+          var arg = second.children[ai];
+          const argN = this.plain(arg);
+          if ( argN.vref == name ) {
+            if ( this.calleeWrites(first.ns[(first.ns.length - 1)], ai, visited) ) {
+              return true;
+            }
+          }
+        }
+      }
+    }
+    // Loop start
+    for ( const c of n.children) {
+      if ( this.bodyWrites(c, name, visited) ) {
+        return true;
+      }
+    }
+    return false;
+  };
+}
+class CollectionAliasMethods  {
+  constructor() {
+    this.items = [];
+  }
+}
+class CollectionAliasUse  {
+  constructor() {
+    this.name = "";
+    this.parts = [];
+    this.written = false;
+    this.sourceSeen = false;
+    this.blocked = false;
+    this.why = "";
+  }
+}
 class RustNode  {
   constructor(k) {
     this.kind = "";
@@ -109510,6 +110397,15 @@ class VirtualCompiler  {
         res.errorMessage = "Errors during method collection phase";
         res.ctx = appCtx;
         return res;
+      }
+      if ( the_lang == "rust" || the_lang == "cpp" ) {
+        const aliases = new CollectionAlias(appCtx);
+        aliases.cppTarget = the_lang == "cpp";
+        aliases.run();
+        // Loop start
+        for ( const aliasWarning of aliases.warnings) {
+          console.log("  [WARN] " + aliasWarning);
+        }
       }
       flowParser.CreateCTTI(node, appCtx, wr);
       if ( appCtx.hasCompilerFlag("rtti") ) {

@@ -1,0 +1,553 @@
+; SPDX-License-Identifier: MIT
+
+; CollectionAlias.rgr — `def out:int_buffer c.samples` on targets whose
+; collections are values.
+;
+; A buffer, an array and a map are references in Ranger (SPEC_SEMANTICS 4.1):
+; a write through `out` is a write to `c.samples`. Rust's Vec and HashMap and
+; C++'s std::vector are values, so the writers gave the local a COPY and every
+; write through it was lost, without a word from either compiler.
+;
+; The pass runs after the methods are collected and before they are analysed.
+; A local that only names another place is replaced by that place: the `def`
+; goes away and each use of `out` is read as `c.samples`. The later analyses
+; (who mutates what, which class is shared) then see the write where it
+; happens, and the writers already know how to write it.
+;
+; Only a local that is written through is replaced, or one whose source is
+; written while the local is in scope; for the rest a copy reads the same.
+; The path must keep its meaning for as long as the local lives, so a path
+; part that is assigned in between — here or in a method called from here —
+; keeps the copy, and the compiler prints a warning for it.
+
+Import "../RangerAppParamDesc.rgr"
+Import "../RangerAppFunctionDesc.rgr"
+Import "../RangerAppClassDesc.rgr"
+Import "../RangerAppWriterContext.rgr"
+Import "../ast/RangerAppEnums.rgr"
+Import "../ast/CodeNode.rgr"
+
+class CollectionAlias {
+  def ctx:RangerAppWriterContext
+  ; C++ binds a local to an array or a map of another object by reference, so
+  ; only the rest of the kept copies deserve a warning there
+  def cppTarget:boolean false
+  def replaced:int 0
+  def warnings:[string]
+  def byName:[string:CollectionAliasMethods]
+  def fieldKinds:[string:string]
+  ; the locals in scope, innermost last
+  def envNames:[string]
+  def envKinds:[string]
+  ; whether the local was itself read from a path, and so names something else
+  def envAlias:[boolean]
+
+  Constructor (c:RangerAppWriterContext) {
+    ctx = c
+  }
+
+  fn run:void () {
+    def root:RangerAppWriterContext (ctx.getRoot())
+    for root.definedClasses cl:RangerAppClassDesc i {
+      this.collectClass(cl)
+    }
+    for root.definedClasses cl2:RangerAppClassDesc i2 {
+      for cl2.methods m:RangerAppFunctionDesc mi {
+        this.runFunction(m)
+      }
+      for cl2.static_methods sm:RangerAppFunctionDesc si {
+        this.runFunction(sm)
+      }
+      if (!null? cl2.constructor_fn) {
+        this.runFunction((unwrap cl2.constructor_fn))
+      }
+    }
+  }
+
+  ; --- what the program declares -------------------------------------------
+
+  fn collectClass:void (cl:RangerAppClassDesc) {
+    for cl.variables v:RangerAppParamDesc vi {
+      def kind:string "?"
+      if (!null? v.nameNode) {
+        def n:CodeNode (unwrap v.nameNode)
+        kind = (this.kindOf(n))
+        if (!null? v.node) {
+          def dn:CodeNode (unwrap v.node)
+          ; a buffer field declared without a value is an optional
+          if ((this.isBufferKind(kind)) && ((array_length dn.children) < 3)) {
+            kind = "?"
+          }
+        }
+      }
+      if (has fieldKinds v.name) {
+        if ((unwrap (get fieldKinds v.name)) != kind) {
+          set fieldKinds v.name "?"
+        }
+      } {
+        set fieldKinds v.name kind
+      }
+    }
+    for cl.methods m:RangerAppFunctionDesc mi {
+      this.addMethod(m)
+    }
+    for cl.static_methods sm:RangerAppFunctionDesc si {
+      this.addMethod(sm)
+    }
+  }
+
+  fn addMethod:void (m:RangerAppFunctionDesc) {
+    if ((has byName m.name) == false) {
+      set byName m.name (new CollectionAliasMethods())
+    }
+    def list:CollectionAliasMethods (unwrap (get byName m.name))
+    push list.items m
+  }
+
+  fn isBufferKind:boolean (kind:string) {
+    if (kind == "buffer") { return true }
+    if (kind == "int_buffer") { return true }
+    if (kind == "double_buffer") { return true }
+    return false
+  }
+
+  ; "[int]", "[string:int]", "int_buffer"; "?" for everything else
+  fn kindOf:string (n:CodeNode) {
+    if (n.hasFlag("optional")) { return "?" }
+    if (n.hasFlag("weak")) { return "?" }
+    if ((strlen n.key_type) > 0) {
+      return ((("[" + n.key_type) + ":") + n.array_type) + "]"
+    }
+    if ((strlen n.array_type) > 0) {
+      return ("[" + n.array_type) + "]"
+    }
+    if (this.isBufferKind(n.type_name)) {
+      return n.type_name
+    }
+    return "?"
+  }
+
+  ; --- one function --------------------------------------------------------
+
+  fn runFunction:void (m:RangerAppFunctionDesc) {
+    if (null? m.fnBody) { return }
+    ; a local of a local (`def b a`) shows its writes on `a` only once `b` is
+    ; replaced, so the body is read again until nothing changes
+    def before:int -1
+    while (before != replaced) {
+      before = replaced
+      clear envNames
+      clear envKinds
+      clear envAlias
+      for m.params p:RangerAppParamDesc pi {
+        push envNames p.name
+        push envAlias true
+        if (null? p.nameNode) {
+          push envKinds "?"
+        } {
+          push envKinds (this.kindOf((unwrap p.nameNode)))
+        }
+      }
+      this.walk((unwrap m.fnBody))
+    }
+  }
+
+  fn isDef:boolean (n:CodeNode) {
+    if ((array_length n.children) < 2) { return false }
+    def first:CodeNode (itemAt n.children 0)
+    if ((first.vref == "def") || (first.vref == "let")) { return true }
+    return false
+  }
+
+  fn plain:CodeNode (n:CodeNode) {
+    if ((n.expression && (n.is_block_node == false)) && ((array_length n.children) == 1)) {
+      def only:CodeNode (itemAt n.children 0)
+      if ((strlen only.vref) > 0) {
+        return only
+      }
+    }
+    return n
+  }
+
+  fn walk:void (node:CodeNode) {
+    def depth:int (array_length envNames)
+    def i:int 0
+    while (i < (array_length node.children)) {
+      def st:CodeNode (itemAt node.children i)
+      def gone:boolean false
+      def fromPath:boolean false
+      if (this.isDef(st)) {
+        def nameN:CodeNode (itemAt st.children 1)
+        def kind:string (this.kindOf(nameN))
+        if (((array_length st.children) == 3) && ((strlen nameN.vref) > 0)) {
+          def value:CodeNode (this.plain((itemAt st.children 2)))
+          def from:string (this.pathKind(value))
+          if (from != "?") {
+            fromPath = true
+            if (((strlen nameN.type_name) == 0) && ((strlen nameN.array_type) == 0)) {
+              if ((nameN.hasFlag("optional")) == false) {
+                kind = from
+              }
+            }
+            if (from == kind) {
+              gone = (this.tryReplace(node i nameN.vref value kind (this.declaredSince(value.vref depth))))
+            }
+          }
+        }
+        if (gone == false) {
+          push envNames nameN.vref
+          push envKinds kind
+          push envAlias fromPath
+        }
+      }
+      if gone {
+        remove_index node.children i
+        replaced = (replaced + 1)
+      } {
+        this.walk(st)
+        i = (i + 1)
+      }
+    }
+    while ((array_length envNames) > depth) {
+      remove_index envNames ((array_length envNames) - 1)
+      remove_index envKinds ((array_length envKinds) - 1)
+      remove_index envAlias ((array_length envAlias) - 1)
+    }
+  }
+
+  ; The collection type the path names, or "?" when it is not a path to one.
+  fn pathKind:string (value:CodeNode) {
+    if value.expression { return "?" }
+    if ((strlen value.vref) == 0) { return "?" }
+    def parts:[string] (strsplit value.vref ".")
+    def cnt:int (array_length parts)
+    def rootName:string (itemAt parts 0)
+    def e:int ((array_length envNames) - 1)
+    while (e >= 0) {
+      if ((itemAt envNames e) == rootName) {
+        if (cnt == 1) {
+          return (itemAt envKinds e)
+        }
+        return (this.fieldKind((itemAt parts (cnt - 1))))
+      }
+      e = (e - 1)
+    }
+    if (rootName != "this") {
+      ; a field of this class, or a name this pass does not know (a class, an
+      ; enum, a lambda's parameter)
+      if ((has fieldKinds rootName) == false) { return "?" }
+      if (ctx.isDefinedClass(rootName)) { return "?" }
+    } {
+      if (cnt == 1) { return "?" }
+    }
+    return (this.fieldKind((itemAt parts (cnt - 1))))
+  }
+
+  ; is this a local declared in the block being read, with a value of its own?
+  fn declaredSince:boolean (name:string depth:int) {
+    def e:int ((array_length envNames) - 1)
+    while (e >= depth) {
+      if ((itemAt envNames e) == name) {
+        return ((itemAt envAlias e) == false)
+      }
+      e = (e - 1)
+    }
+    return false
+  }
+
+  fn fieldKind:string (name:string) {
+    if (has fieldKinds name) {
+      return (unwrap (get fieldKinds name))
+    }
+    return "?"
+  }
+
+  ; --- may the local be read as its source, and does it have to be? --------
+
+  fn tryReplace:boolean (block:CodeNode at:int name:string value:CodeNode kind:string sameBlock:boolean) {
+    def u:CollectionAliasUse (new CollectionAliasUse())
+    u.name = name
+    u.parts = (strsplit value.vref ".")
+    def i:int (at + 1)
+    while (i < (array_length block.children)) {
+      this.scan((itemAt block.children i) u false)
+      i = (i + 1)
+    }
+    if (u.written == false) { return false }
+    ; a local of this same block that nothing names again hands its value
+    ; over: there is no second name left to see the writes
+    if (sameBlock && (u.sourceSeen == false)) { return false }
+    if u.blocked {
+      if (cppTarget && ((this.isBufferKind(kind)) == false)) { return false }
+      def st:CodeNode (itemAt block.children at)
+      def where:string ((((st.getFilename()) + ":") + (to_string ((st.getLine()) + 1))) + " ")
+def text:string ((((((where + "`") + name) + "` is a copy of `") + value.vref) + "` on this target, writes through it may not reach the source: ") + u.why)
+      if ((indexOf warnings text) < 0) {
+        push warnings text
+      }
+      return false
+    }
+    i = (at + 1)
+    while (i < (array_length block.children)) {
+      this.rename((itemAt block.children i) name value)
+      i = (i + 1)
+    }
+    return true
+  }
+
+  fn rename:void (n:CodeNode name:string value:CodeNode) {
+    if (n.vref == name) {
+      n.vref = value.vref
+      n.ns = (strsplit value.vref ".")
+    }
+    for n.children c:CodeNode i {
+      this.rename(c name value)
+    }
+  }
+
+  fn block:void (u:CollectionAliasUse why:string) {
+    if (u.blocked == false) {
+      u.blocked = true
+      u.why = why
+    }
+  }
+
+  fn isAssign:boolean (n:CodeNode) {
+    if ((array_length n.children) < 3) { return false }
+    def a:CodeNode (itemAt n.children 0)
+    def b:CodeNode (itemAt n.children 1)
+    return ((a.vref == "=") || (b.vref == "="))
+  }
+
+  fn assignTarget:CodeNode (n:CodeNode) {
+    def a:CodeNode (itemAt n.children 0)
+    if (a.vref == "=") {
+      return (this.plain((itemAt n.children 1)))
+    }
+    return (this.plain(a))
+  }
+
+  fn isWriteOp:boolean (n:string) {
+    if (n == "buffer_set") { return true }
+    if (n == "int_buffer_set") { return true }
+    if (n == "double_buffer_set") { return true }
+    if (n == "buffer_fill") { return true }
+    if (n == "int_buffer_fill") { return true }
+    if (n == "double_buffer_fill") { return true }
+    if (n == "buffer_copy") { return true }
+    if (n == "int_buffer_copy") { return true }
+    if (n == "double_buffer_copy") { return true }
+    if (n == "push") { return true }
+    if (n == "pushString") { return true }
+    if (n == "set") { return true }
+    if (n == "set_at") { return true }
+    if (n == "put") { return true }
+    if (n == "insert") { return true }
+    if (n == "clear") { return true }
+    if (n == "map_clear") { return true }
+    if (n == "remove") { return true }
+    if (n == "remove_index") { return true }
+    if (n == "removeIndex") { return true }
+    if (n == "removeFirst") { return true }
+    if (n == "removeLast") { return true }
+    if (n == "array_extract") { return true }
+    return false
+  }
+
+  fn scan:void (n:CodeNode u:CollectionAliasUse inLambda:boolean) {
+    def lambda:boolean inLambda
+    if (n.vref == u.name) {
+      if inLambda {
+        this.block(u "a function value uses it")
+      }
+    }
+    if (n.vref == (itemAt u.parts 0)) {
+      u.sourceSeen = true
+    }
+    if ((array_length n.ns) > 1) {
+      if ((itemAt n.ns 0) == u.name) {
+        this.block(u "it is used as a receiver")
+      }
+      if ((itemAt n.ns 0) == (itemAt u.parts 0)) {
+        u.sourceSeen = true
+      }
+    }
+    def cnt:int (array_length n.children)
+    if (cnt > 0) {
+      def first:CodeNode (itemAt n.children 0)
+      if ((first.vref == "fn") || (first.vref == "fun")) {
+        lambda = true
+      }
+      if ((this.isDef(n)) || (first.vref == "for")) {
+        this.scanNames(n u)
+      }
+      if (this.isAssign(n)) {
+        def left:CodeNode (this.assignTarget(n))
+        if (left.vref == u.name) {
+          this.block(u "it is assigned again")
+        }
+        if (this.assignBreaksPath(left.vref u.parts true)) {
+          this.block(u (("`" + left.vref) + "` is assigned while it is in scope"))
+        }
+      }
+      if (cnt > 1) {
+        def second:CodeNode (itemAt n.children 1)
+        if (this.isWriteOp(first.vref)) {
+          def target:CodeNode (this.plain(second))
+          if (target.vref == u.name) {
+            u.written = true
+          }
+          if (this.samePlace(target.vref u.parts)) {
+            u.written = true
+          }
+        }
+        if ((array_length first.ns) > 1) {
+          def callee:string (itemAt first.ns ((array_length first.ns) - 1))
+          def visited:[string]
+          if (this.calleeAssigns(callee u.parts visited)) {
+            this.block(u (("`" + callee) + "` assigns a part of that path"))
+          }
+          for second.children arg:CodeNode ai {
+            def argN:CodeNode (this.plain(arg))
+            if (argN.vref == u.name) {
+              def seen:[string]
+              if (this.calleeWrites(callee ai seen)) {
+                u.written = true
+              }
+            }
+          }
+        }
+      }
+    }
+    for n.children c:CodeNode i {
+      this.scan(c u lambda)
+    }
+  }
+
+  ; A name declared again inside the scope would capture the path, or hide
+  ; the local. `for xs x:T i` declares the names after the collection.
+  fn scanNames:void (n:CodeNode u:CollectionAliasUse) {
+    def first:CodeNode (itemAt n.children 0)
+    def i:int 1
+    def to:int 2
+    if (first.vref == "for") {
+      i = 2
+      to = ((array_length n.children) - 1)
+    }
+    while (i < to) {
+      def d:CodeNode (itemAt n.children i)
+      if ((strlen d.vref) > 0) {
+        if ((d.vref == u.name) || (d.vref == (itemAt u.parts 0))) {
+          this.block(u (("`" + d.vref) + "` is declared again in its scope"))
+        }
+      }
+      i = (i + 1)
+    }
+  }
+
+  ; `o.samples = x` ends the meaning of every path through a `samples`.
+  fn assignBreaksPath:boolean (left:string parts:[string] sameScope:boolean) {
+    if ((strlen left) == 0) { return false }
+    def l:[string] (strsplit left ".")
+    def last:string (itemAt l ((array_length l) - 1))
+    for parts p:string i {
+      if (p == last) {
+        ; a bare name in another method is a local or a field there; the root
+        ; of the path can only be a field
+        if sameScope { return true }
+        if ((i > 0) || (has fieldKinds p)) { return true }
+      }
+    }
+    return false
+  }
+
+  fn samePlace:boolean (path:string parts:[string]) {
+    if ((strlen path) == 0) { return false }
+    def l:[string] (strsplit path ".")
+    def a:string (itemAt l ((array_length l) - 1))
+    def b:string (itemAt parts ((array_length parts) - 1))
+    return (a == b)
+  }
+
+  fn calleeAssigns:boolean (name:string parts:[string] visited:[string]) {
+    if ((indexOf visited name) >= 0) { return false }
+    push visited name
+    if ((has byName name) == false) { return false }
+    def list:CollectionAliasMethods (unwrap (get byName name))
+    for list.items m:RangerAppFunctionDesc i {
+      if (!null? m.fnBody) {
+        if (this.bodyAssigns((unwrap m.fnBody) parts visited)) { return true }
+      }
+    }
+    return false
+  }
+
+  fn bodyAssigns:boolean (n:CodeNode parts:[string] visited:[string]) {
+    if (this.isAssign(n)) {
+      def left:CodeNode (this.assignTarget(n))
+      if (this.assignBreaksPath(left.vref parts false)) { return true }
+    }
+    if ((array_length n.children) > 1) {
+      def first:CodeNode (itemAt n.children 0)
+      if ((array_length first.ns) > 1) {
+        if (this.calleeAssigns((itemAt first.ns ((array_length first.ns) - 1)) parts visited)) { return true }
+      }
+    }
+    for n.children c:CodeNode i {
+      if (this.bodyAssigns(c parts visited)) { return true }
+    }
+    return false
+  }
+
+  fn calleeWrites:boolean (name:string idx:int visited:[string]) {
+    def key:string ((name + "/") + (to_string idx))
+    if ((indexOf visited key) >= 0) { return false }
+    push visited key
+    if ((has byName name) == false) { return false }
+    def list:CollectionAliasMethods (unwrap (get byName name))
+    for list.items m:RangerAppFunctionDesc i {
+      if ((idx < (array_length m.params)) && (!null? m.fnBody)) {
+        def p:RangerAppParamDesc (itemAt m.params idx)
+        if (this.bodyWrites((unwrap m.fnBody) p.name visited)) { return true }
+      }
+    }
+    return false
+  }
+
+  fn bodyWrites:boolean (n:CodeNode name:string visited:[string]) {
+    if ((array_length n.children) > 1) {
+      def first:CodeNode (itemAt n.children 0)
+      def second:CodeNode (itemAt n.children 1)
+      if (this.isWriteOp(first.vref)) {
+        def target:CodeNode (this.plain(second))
+        if (target.vref == name) { return true }
+      }
+      if ((array_length first.ns) > 1) {
+        for second.children arg:CodeNode ai {
+          def argN:CodeNode (this.plain(arg))
+          if (argN.vref == name) {
+            if (this.calleeWrites((itemAt first.ns ((array_length first.ns) - 1)) ai visited)) { return true }
+          }
+        }
+      }
+    }
+    for n.children c:CodeNode i {
+      if (this.bodyWrites(c name visited)) { return true }
+    }
+    return false
+  }
+}
+
+class CollectionAliasMethods {
+  def items:[RangerAppFunctionDesc]
+}
+
+; What the statements after the `def` do with the local and its source.
+class CollectionAliasUse {
+  def name:string ""
+  def parts:[string]
+  def written:boolean false
+  def sourceSeen:boolean false
+  def blocked:boolean false
+  def why:string ""
+}
