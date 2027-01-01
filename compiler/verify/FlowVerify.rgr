@@ -2478,7 +2478,8 @@ class VfChecker {
   }
 
   ; the parameter values of a counterexample, as `v = 5, lo = 0`
-  fn model:string (o:VfObligation out:string) {
+  ; (a length that moves a position in z3's own output: @(units))
+  fn model@(units):string (o:VfObligation out:string) {
     def parts:[string]
     for o.watch w:string wi {
       def p:[string] (strsplit w "=")
@@ -2499,7 +2500,7 @@ class VfChecker {
     return (join parts ", ")
   }
 
-  fn solve:void (dir:string) {
+  fn solve@(units):void (dir:string) {
     def n:int (array_length obligations)
     if (n == 0) {
       return

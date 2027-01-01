@@ -54,7 +54,8 @@ class RgText {
     ; file-level state, and this is two strlen calls on one-character literals.
     ; If a profile ever says it matters, the fix is a value threaded by the
     ; caller, not a static field.
-    static sfn kind:int () {
+    ; It asks which unit this target counts in, so it is @(units) by definition.
+    static sfn kind@(units):int () {
         if ((strlen "é") > 1) {
             return 1
         }

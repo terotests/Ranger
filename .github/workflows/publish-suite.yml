@@ -1,0 +1,32 @@
+# The compiler suites behind the npm package (`npm run test:publish`): parsing,
+# type checking and code generation on every target. They used to run only in
+# publish.yml, where a failure showed up after the release was made. One machine
+# needs 25 minutes, so they are split by file over several.
+name: publish suite
+
+on:
+  pull_request:
+    branches: [main, master]
+  push:
+    branches: [main, master]
+
+concurrency:
+  group: publish-suite-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run test:publish -- --shard=${{ matrix.shard }}/6
