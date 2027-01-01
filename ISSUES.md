@@ -4487,12 +4487,17 @@ Fixed (January 2027) for locals. Gated by `tests/collection-alias.test.ts`.
   compile on Rust; a local read only by an unused local did not compile on Go;
   `continue` in a Scala `for` loop.
 - `native_import.rs`: a `ranger::native!` arm could not ask for an import.
+- `loops.rgr`: on Rust `for list c:T i` cloned each `c` with its lists; inside
+  another loop that made window functions 19 s instead of 0.1 s.
+- `equal.rgr`: on PHP `"1e1" == "10"` was true, in `switch` too, two objects
+  with equal fields were equal, and a key `"12"` came back as an int.
 - `copies.rgr`: reference-count and string copies the program did not ask for.
 
 ### Still open
 
-- Rust: `for list c:T i` over a list of a class held by value clones each
-  element.
+- Rust: a `for` loop still clones the elements of a class held by value when
+  the list is reached through another shared object, when the body names the
+  list or returns, or when it may reach the list through a call.
 - Rust: an overriding method family whose method is named `forEach` is taken
   for one that does not write (E0596).
 - The `.rgr` form makes a heap object of every small class value. On C++ and

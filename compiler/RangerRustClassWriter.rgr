@@ -3100,6 +3100,9 @@ class RangerRustClassWriter {
     if node.rg_init_fold {
       if node.hasParamDesc {
         if (this.rustFoldedInitIsWritable(node ctx)) {
+          def foldNN:CodeNode (itemAt node.children 1)
+          def foldP:RangerAppParamDesc foldNN.paramDesc
+          foldP.rust_owned_local = true
           this.rustWriteFoldedInit(node ctx wr)
           return
         }

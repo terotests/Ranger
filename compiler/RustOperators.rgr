@@ -3302,6 +3302,168 @@ extension RangerRustClassWriter {
     return true
   }
 
+  ; Can this loop bind `&T` although the body reads Strings and collections
+  ; off the item, or hands it on? Yes while nothing writes through the name:
+  ; every owned position clones what it reads (`c.name.clone()`, `c.clone()`),
+  ; which a `&T` answers as an owned `T` does. What is left out is a name in a
+  ; closure, a bare name outside an argument, and every `&mut` use. The clone
+  ; this saves is the whole object with its lists, once per iteration.
+  fn rustForItemIsReadOnly:boolean (body:CodeNode itemName:string clName:string ctx:RangerAppWriterContext) {
+    if (this.rustNodeIsLambda(body)) {
+      return ((this.rustTreeMentions(body itemName)) == false)
+    }
+    if (body.expression == false) {
+      if ((array_length body.ns) > 0) {
+        if ((itemAt body.ns 0) == itemName) {
+          return ((array_length body.ns) >= 2)
+        }
+      }
+      if (body.vref == itemName) {
+        return false
+      }
+    }
+    def skipTo:int 0
+    if ((array_length body.children) > 1) {
+      def h:CodeNode (body.getFirst())
+      def target:CodeNode (this.rustUnwrapParens((body.getSecond())))
+      def writes:boolean (this.rustIsMutatingOpName(h.vref))
+      if (h.vref == "=") {
+        writes = true
+      }
+      if writes {
+        if (this.rustTreeMentions(target itemName)) {
+          return false
+        }
+      }
+      ; `push list c` stores a clone
+      if ((h.vref == "push") && ((array_length body.children) == 3)) {
+        if (this.rustNodeIsName((itemAt body.children 2) itemName)) {
+          return true
+        }
+      }
+      def args@(optional):CodeNode
+      if body.hasFnCall {
+        args = (body.getSecond())
+        if ((array_length h.ns) >= 2) {
+          if ((itemAt h.ns 0) == itemName) {
+            if ((array_length h.ns) != 2) {
+              return false
+            }
+            if ((this.rustMethodTakesSharedSelf(clName (itemAt h.ns 1) ctx)) == false) {
+              return false
+            }
+          }
+        }
+        skipTo = 2
+      }
+      if (body.has_call && ((array_length body.children) >= 3)) {
+        args = body
+        if (this.rustTreeMentions(target itemName)) {
+          if ((this.rustNodeIsName(target itemName)) == false) {
+            return false
+          }
+          def mNode:CodeNode (itemAt body.children 2)
+          if ((this.rustMethodTakesSharedSelf(clName mNode.vref ctx)) == false) {
+            return false
+          }
+        } {
+          if ((this.rustForItemIsReadOnly(target itemName clName ctx)) == false) {
+            return false
+          }
+        }
+        skipTo = (array_length body.children)
+        if ((array_length body.children) >= 4) {
+          args = (itemAt body.children 3)
+        } {
+          nullify args
+        }
+      }
+      if (!null? args) {
+        def argList:CodeNode (unwrap args)
+        for argList.children a:CodeNode ai {
+          def arg:CodeNode (this.rustUnwrapParens(a))
+          def rooted:boolean false
+          if ((array_length arg.ns) > 0) {
+            rooted = ((itemAt arg.ns 0) == itemName)
+          }
+          if (rooted && (arg.expression == false)) {
+            if (null? body.fnDesc) {
+              return false
+            }
+            def fd:RangerAppFunctionDesc (unwrap body.fnDesc)
+            if (ai >= (array_length fd.params)) {
+              return false
+            }
+            def ap:RangerAppParamDesc (itemAt fd.params ai)
+            if ((ap.rust_borrow_type == 2) || ap.needs_cpp_reference) {
+              return false
+            }
+          } {
+            if ((this.rustForItemIsReadOnly(arg itemName clName ctx)) == false) {
+              return false
+            }
+          }
+        }
+      }
+    }
+    for body.children ch:CodeNode ci {
+      if (ci >= skipTo) {
+        if ((this.rustForItemIsReadOnly(ch itemName clName ctx)) == false) {
+          return false
+        }
+      }
+    }
+    return true
+  }
+
+  fn rustNodeIsName:boolean (node:CodeNode name:string) {
+    def n:CodeNode (this.rustUnwrapParens(node))
+    if n.expression {
+      return false
+    }
+    return ((n.vref == name) && ((array_length n.ns) < 2))
+  }
+
+  fn rustMethodTakesSharedSelf:boolean (clName:string mName:string ctx:RangerAppWriterContext) {
+    if ((ctx.isDefinedClass(clName)) == false) {
+      return false
+    }
+    def cl:RangerAppClassDesc (ctx.findClass(clName))
+    def mO@(optional):RangerAppFunctionDesc (cl.findMethod(mName))
+    if (null? mO) {
+      return false
+    }
+    def m:RangerAppFunctionDesc (unwrap mO)
+    return ((m.rust_mut_self == false) && ((this.rustNeedsSelfRc(m ctx)) == false))
+  }
+
+  ; May the body take `self` mutably, or hand it on? Writes to fields of
+  ; `self` do not count: they are disjoint from the one the loop reads, which
+  ; the body does not name.
+  fn rustForBodyTakesSelf:boolean (body:CodeNode ctx:RangerAppWriterContext) {
+    if (body.expression == false) {
+      return ((body.vref == "this") && ((array_length body.ns) < 2))
+    }
+    if (this.rustNodeIsLambda(body)) {
+      return true
+    }
+    if (body.hasFnCall || body.has_call) {
+      if (null? body.fnDesc) {
+        return true
+      }
+      def fd:RangerAppFunctionDesc (unwrap body.fnDesc)
+      if (fd.rust_mut_self || (this.rustNeedsSelfRc(fd ctx))) {
+        return true
+      }
+    }
+    for body.children ch:CodeNode i {
+      if (this.rustForBodyTakesSelf(ch ctx)) {
+        return true
+      }
+    }
+    return false
+  }
+
   ; Does the body touch the thing being iterated? The iterator borrows the
   ; collection for the whole loop, so it has to be every NAME the collection
   ; expression rests on, not just the last segment: `for lctx.ownedLocals …`
@@ -3337,7 +3499,7 @@ extension RangerRustClassWriter {
   ; through a `&self` receiver is `self.lines` -- no cell, nothing held -- and
   ; hoisting THAT would clone the collection once per loop for nothing.
   ; docs/plans/PLAN_RUST_REENTRANCY.md 1.
-  fn rustForCollBorrows:boolean (coll:CodeNode ctx:RangerAppWriterContext) {
+  fn rustForCollBorrows:boolean (coll:CodeNode body:CodeNode ctx:RangerAppWriterContext) {
     def fcbN:int (array_length coll.ns)
     if (fcbN == 0) {
       return false
@@ -3358,7 +3520,9 @@ extension RangerRustClassWriter {
     if ((fcbRoot == "this") || (ctx.isMemberVariable(fcbRoot))) {
       def fcbFn:RangerAppFunctionDesc (ctx.getCurrentMethod())
       if fcbFn.rust_mut_self {
-        return true
+        if (this.rustForBodyTakesSelf(body ctx)) {
+          return true
+        }
       }
     }
     ; …and any segment BEFORE the last that is a shared class is read through
@@ -3402,6 +3566,143 @@ extension RangerRustClassWriter {
     return false
   }
 
+  ; May a loop take this list out of its field and put it back afterwards? The
+  ; body needs `self` or the cell, and the other way is a copy of every element.
+  ; Only a list of objects held by value, in a field of `this`, which nothing
+  ; the body runs can name, and a body that leaves by its end alone.
+  fn rustForCollCanBeTaken:boolean (coll:CodeNode item:CodeNode body:CodeNode ctx:RangerAppWriterContext) {
+    if (coll.expression || (coll.hasParamDesc == false)) {
+      return false
+    }
+    def segs:int (array_length coll.ns)
+    if (segs > 2) {
+      return false
+    }
+    if (segs == 2) {
+      if ((itemAt coll.ns 0) != "this") {
+        return false
+      }
+    }
+    def p:RangerAppParamDesc (unwrap coll.paramDesc)
+    if ((p.is_class_variable == false) || (null? p.nameNode)) {
+      return false
+    }
+    def nn:CodeNode (unwrap p.nameNode)
+    ; (is_optional is set on a list declared without a value; only the
+    ; annotation makes the field an Option)
+    if (nn.hasFlag("optional")) {
+      return false
+    }
+    if (((strlen nn.array_type) == 0) || ((strlen nn.key_type) > 0)) {
+      return false
+    }
+    if (!null? (this.rustCellFieldDesc(coll))) {
+      return false
+    }
+    def clName:string (this.rustForItemClassName(item ctx))
+    if (((ctx.isDefinedClass(clName)) == false) || (this.rustClassIsShared(clName ctx))) {
+      return false
+    }
+    if (this.rustTreeMentions(body "return")) {
+      return false
+    }
+    ; a bare `this` may be copied with the field missing
+    def bareThis:boolean false
+    body.forTree({
+      if ((item.vref == "this") && ((array_length item.ns) < 2)) {
+        bareThis = true
+      }
+    })
+    if bareThis {
+      return false
+    }
+    def reach:FieldReach (this.rustFieldReach(ctx))
+    def visited:[string]
+    return ((reach.nodeTouches(body p.name visited)) == false)
+  }
+
+  ; `let mut __it_c = std::mem::take(&mut self.cols);` … `self.cols = __it_c;`
+  fn rustWriteTakenForLoop:void (coll:CodeNode item:CodeNode idx:CodeNode body:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
+    def itName:string ("__it_" + item.vref)
+    wr.out((("let " + itName) + " = std::mem::take(&mut ") false)
+    ctx.setInExpr()
+    ctx.setInLhs()
+    this.WalkNode(coll ctx wr)
+    ctx.unsetInLhs()
+    ctx.unsetInExpr()
+    wr.out(");" true)
+    def withIdx:boolean false
+    if ((strlen idx.vref) > 0) {
+      withIdx = (this.rustTreeMentions(body idx.vref))
+    }
+    def tail:string ".iter()"
+    def mutPfx:string ""
+    if ((this.rustForItemBindsRef(item body ctx)) == false) {
+      tail = ".iter().cloned()"
+      mutPfx = "mut "
+    }
+    wr.out("for " false)
+    if withIdx {
+      wr.out("(" false)
+      if idx.hasParamDesc {
+        def idxDesc:RangerAppParamDesc (unwrap idx.paramDesc)
+        if (idxDesc.set_cnt > 0) {
+          wr.out("mut " false)
+        }
+      }
+      this.rustWriteOperand(idx ctx wr)
+      wr.out(", " false)
+    }
+    wr.out(mutPfx false)
+    this.rustWriteOperand(item ctx wr)
+    if withIdx {
+      wr.out(((") in (0i64..).zip(" + itName) + (tail + ") {")) true)
+    } {
+      wr.out(((" in " + itName) + (tail + " {")) true)
+    }
+    wr.indent(1)
+    def tCtx:RangerAppWriterContext (ctx.fork())
+    tCtx.restartExpressionLevel()
+    this.WalkNode(body tCtx wr)
+    wr.indent(-1)
+    wr.out("}" true)
+    ctx.setInExpr()
+    ctx.setInLhs()
+    this.WalkNode(coll ctx wr)
+    ctx.unsetInLhs()
+    ctx.unsetInExpr()
+    wr.out(((" = " + itName) + ";") true)
+  }
+
+  ; May the loop bind this item as `&T`: a class held by value, never assigned,
+  ; and a body that only reads it?
+  fn rustForItemBindsRef:boolean (item:CodeNode body:CodeNode ctx:RangerAppWriterContext) {
+    def clName:string (this.rustForItemClassName(item ctx))
+    if ((ctx.isDefinedClass(clName)) == false) {
+      return false
+    }
+    def cl:RangerAppClassDesc (ctx.findClass(clName))
+    if ((cl.is_system || cl.is_trait) || (cl.is_union || cl.is_type_param)) {
+      return false
+    }
+    if (this.rustClassIsShared(clName ctx)) {
+      return false
+    }
+    if item.hasParamDesc {
+      def p:RangerAppParamDesc (unwrap item.paramDesc)
+      if ((p.set_cnt > 0) || p.is_captured) {
+        return false
+      }
+      if (!null? p.nameNode) {
+        def nn:CodeNode (unwrap p.nameNode)
+        if (((strlen nn.array_type) > 0) || ((strlen nn.key_type) > 0)) {
+          return false
+        }
+      }
+    }
+    return (this.rustForItemIsReadOnly(body item.vref clName ctx))
+  }
+
   fn rustWriteForLoop:void (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
     if ((array_length node.children) < 5) {
       return
@@ -3434,6 +3735,15 @@ extension RangerRustClassWriter {
       }
     }
 
+    if (itemIsCopy == false) {
+      if (this.rustForCollBorrows(coll body ctx)) {
+        if (this.rustForCollCanBeTaken(coll item body ctx)) {
+          this.rustWriteTakenForLoop(coll item idx body ctx wr)
+          return
+        }
+      }
+    }
+
     if useIter {
       def needsMut:boolean false
       if item.hasParamDesc {
@@ -3463,7 +3773,7 @@ extension RangerRustClassWriter {
       ; statement's semicolon, which is what the index form below already does
       ; for its bound and what the `forEach` path does for its receiver. A
       ; bare local name borrows nothing, so it is left alone.
-      def hoistColl:boolean (this.rustForCollBorrows(coll ctx))
+      def hoistColl:boolean (this.rustForCollBorrows(coll body ctx))
       def itName:string ("__it_" + itemName)
       if hoistColl {
         wr.out(("let " + itName + " = ") false)
@@ -3487,6 +3797,9 @@ extension RangerRustClassWriter {
         if (this.rustForBodyOnlyReadsCopyFields(body itemName (this.rustForItemClassName(item ctx)) ctx)) {
           onlyReadsCopy = true
         }
+        if ((needsMut || onlyReadsCopy) == false) {
+          onlyReadsCopy = (this.rustForItemBindsRef(item body ctx))
+        }
       }
       ; ...and that arm is written `for line in &self.lines`, not
       ; `for line in self.lines.iter()`. The two are the same loop; the first
@@ -3509,6 +3822,13 @@ extension RangerRustClassWriter {
           if (this.rustClassIsShared((this.rustForItemClassName(item ctx)) ctx)) {
             useAmp = false
           }
+        }
+      }
+      ; a parameter that is a reference already would become `&&Vec`
+      if (useAmp && coll.hasParamDesc) {
+        def collP:RangerAppParamDesc (unwrap coll.paramDesc)
+        if ((collP.rust_borrow_type > 0) || collP.needs_cpp_reference) {
+          useAmp = false
         }
       }
       if useAmp {
@@ -3539,6 +3859,31 @@ extension RangerRustClassWriter {
       wr.indent(-1)
       wr.out("}" true)
       return
+    }
+
+    ; the body wants the index too, and only reads the item: `&T` and a count
+    if ((itemIsCopy == false) && (this.rustForItemBindsRef(item body ctx))) {
+      def idxSet:int 0
+      if idx.hasParamDesc {
+        def idxDesc:RangerAppParamDesc (unwrap idx.paramDesc)
+        idxSet = idxDesc.set_cnt
+      }
+      if ((idxSet == 0) && ((this.rustForBodyTouchesCollection(body coll)) == false) && ((this.rustForCollBorrows(coll body ctx)) == false)) {
+        wr.out("for (" false)
+        this.rustWriteOperand(idx ctx wr)
+        wr.out(", " false)
+        this.rustWriteOperand(item ctx wr)
+        wr.out(") in (0i64..).zip(" false)
+        this.rustWriteOperand(coll ctx wr)
+        wr.out(".iter()) {" true)
+        wr.indent(1)
+        def eCtx:RangerAppWriterContext (ctx.fork())
+        eCtx.restartExpressionLevel()
+        this.WalkNode(body eCtx wr)
+        wr.indent(-1)
+        wr.out("}" true)
+        return
+      }
     }
 
     ; the index form, unchanged: the bound is read into a local FIRST, because a
