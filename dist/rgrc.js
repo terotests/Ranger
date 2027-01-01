@@ -6931,6 +6931,8 @@ class RangerAppWriterContext  {
     this.__lz_contextFlags = undefined;
     this.__lz_settings = undefined;
     this.__lz_compilerFlags = undefined;
+    this.__lz_checkSkipFiles = undefined;
+    this.checkSkipping = false;
     this.__lz_compilerSettings = undefined;
     this.__lz_parserErrors = undefined;
     this.__lz_compilerErrors = undefined;
@@ -7028,6 +7030,8 @@ class RangerAppWriterContext  {
   set settings (v) { this.__lz_settings = v; }
   get compilerFlags () { if (this.__lz_compilerFlags === undefined) { this.__lz_compilerFlags = {}; } return this.__lz_compilerFlags; }
   set compilerFlags (v) { this.__lz_compilerFlags = v; }
+  get checkSkipFiles () { if (this.__lz_checkSkipFiles === undefined) { this.__lz_checkSkipFiles = {}; } return this.__lz_checkSkipFiles; }
+  set checkSkipFiles (v) { this.__lz_checkSkipFiles = v; }
   get compilerSettings () { if (this.__lz_compilerSettings === undefined) { this.__lz_compilerSettings = {}; } return this.__lz_compilerSettings; }
   set compilerSettings (v) { this.__lz_compilerSettings = v; }
   get parserErrors () { if (this.__lz_parserErrors === undefined) { this.__lz_parserErrors = []; } return this.__lz_parserErrors; }
@@ -18278,6 +18282,19 @@ class RangerFlowParser  {
     desc.classNode = node;
   };
   walkFunctionBody (m, fnBody, ctx, subCtx, wr) {
+    const checkRoot = ctx.getRoot();
+    if ( checkRoot.checkSkipping && ((typeof(fnBody.code) !== "undefined" && fnBody.code != null ) ) ) {
+      if ( ( typeof(checkRoot.checkSkipFiles[fnBody.getFilename()] ) != "undefined" && Object.prototype.hasOwnProperty.call(checkRoot.checkSkipFiles, fnBody.getFilename()) ) ) {
+        const ownerCl = subCtx.getCurrentClass();
+        let isInstance = false;
+        if ( (typeof(ownerCl) !== "undefined" && ownerCl != null )  ) {
+          isInstance = ownerCl.is_generic_instance;
+        }
+        if ( false == isInstance ) {
+          return;
+        }
+      }
+    }
     const prev_fnc = subCtx.function_level_context;
     const prev_isfn = subCtx.is_function;
     subCtx.function_level_context = true;
@@ -41036,6 +41053,29 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
             }
           }
         }
+        if ( item.children.length >= 4 ) {
+          const nmCArgs = item.children[3];
+          const nmCFd = item.fnDesc;
+          // Loop start
+          for ( let nmCAi = 0; nmCAi < nmCArgs.children.length; nmCAi++) {
+            var nmCA = nmCArgs.children[nmCAi];
+            if ( nmCA.ns.length == 1 ) {
+              if ( this.rustNmIsName(nmCA.ns[0], srcName, cName) ) {
+                if ( (nmCFd == null) ) {
+                  nmNeeds = true;
+                } else {
+                  const nmCFdD = nmCFd;
+                  if ( nmCFdD.params.length > nmCAi ) {
+                    const nmCP = nmCFdD.params[nmCAi];
+                    if ( nmCP.rust_borrow_type == 2 || nmCP.needs_cpp_reference ) {
+                      nmNeeds = true;
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
       if ( item.hasFnCall ) {
         if ( item.children.length > 1 ) {
@@ -41056,7 +41096,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                   const nmFdD = nmFd;
                   if ( nmFdD.params.length > nmAi ) {
                     const nmP = nmFdD.params[nmAi];
-                    if ( nmP.rust_borrow_type == 2 ) {
+                    if ( nmP.rust_borrow_type == 2 || nmP.needs_cpp_reference ) {
                       nmNeeds = true;
                     }
                   } else {
@@ -43979,6 +44019,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
         } else {
           let source_is_reference = false;
           let target_expects_owned = true;
+          let target_mut = false;
           if ( arg_1.value_type == 11 ) {
             if ( arg_1.hasParamDesc ) {
               const srcParam = arg_1.paramDesc;
@@ -43993,6 +44034,10 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
               const targetParam = cfn.params[i_1];
               if ( targetParam.rust_borrow_type > 0 ) {
                 target_expects_owned = false;
+              }
+              if ( targetParam.needs_cpp_reference || targetParam.rust_borrow_type == 2 ) {
+                target_expects_owned = false;
+                target_mut = true;
               }
             }
           } else {
@@ -44012,6 +44057,10 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
                       if ( targetParam2.rust_borrow_type > 0 ) {
                         target_expects_owned = false;
                       }
+                      if ( targetParam2.needs_cpp_reference || targetParam2.rust_borrow_type == 2 ) {
+                        target_expects_owned = false;
+                        target_mut = true;
+                      }
                     }
                   }
                 }
@@ -44019,11 +44068,19 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
             }
           }
           let borrowedLitDone = false;
-          if ( target_expects_owned == false ) {
-            borrowedLitDone = this.rustTryBareStrLitArg(arg_1, ctx, wr);
-            if ( borrowedLitDone == false ) {
-              if ( this.rustArgIsAlreadyRef(arg_1) == false ) {
-                wr.out("&", false);
+          if ( target_mut ) {
+            this.rustWriteMutArgPrefix(arg_1, wr);
+            this.rust_writing_mut_arg = this.rustArgIsPlainMutPath(arg_1);
+            this.WalkNode(arg_1, ctx, wr);
+            this.rust_writing_mut_arg = false;
+            borrowedLitDone = true;
+          } else {
+            if ( target_expects_owned == false ) {
+              borrowedLitDone = this.rustTryBareStrLitArg(arg_1, ctx, wr);
+              if ( borrowedLitDone == false ) {
+                if ( this.rustArgIsAlreadyRef(arg_1) == false ) {
+                  wr.out("&", false);
+                }
               }
             }
           }
@@ -90557,6 +90614,232 @@ class StaticAnalyzer  {
     };
   };
 }
+class CheckFileInfo  {
+  constructor() {
+    this.name = "";
+    this.hash = "";
+    this.iface = "";
+    this.clean = false;
+  }
+}
+class CheckCache  {
+  constructor() {
+    this.key = "";
+    this.sources = {};
+    this.names = [];
+    this.bodies = {};
+    this.now = {};
+    this.before = {};
+    this.beforeKey = "";
+    this.hadCache = false;
+    this.reason = "";
+    this.skipped = 0;
+  }
+  addBody (fname, body) {
+    if ( false == ( typeof(this.bodies[fname] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.bodies, fname) ) ) {
+      let fresh = [];
+      this.bodies[fname] = fresh;
+    }
+    let list = ( Object.prototype.hasOwnProperty.call(this.bodies, fname) ? this.bodies[fname] : undefined );
+    list.push(body.sp);
+    list.push(body.ep);
+  };
+  scan (node) {
+    if ( (typeof(node.code) !== "undefined" && node.code != null )  ) {
+      const src = node.code;
+      const fname = src.filename;
+      if ( fname != "" ) {
+        if ( false == ( typeof(this.sources[fname] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.sources, fname) ) ) {
+          this.sources[fname] = src;
+          this.names.push(fname);
+        }
+        const cnt = node.children.length;
+        if ( node.expression && cnt >= 3 ) {
+          let idx = 0;
+          let scanning = true;
+          while (scanning && idx < cnt) {
+            const lead = node.children[idx];
+            if ( lead.vref == "static" ) {
+              idx = idx + 1;
+            } else {
+              scanning = false;
+            }
+          };
+          if ( idx < cnt ) {
+            const headNode = node.children[idx];
+            const head = headNode.vref;
+            if ( (head == "fn" || head == "sfn") && idx + 3 < cnt ) {
+              this.addBody(fname, node.children[(idx + 3)]);
+            }
+            if ( head == "Constructor" && idx + 2 < cnt ) {
+              this.addBody(fname, node.children[(idx + 2)]);
+            }
+          }
+        }
+      }
+    }
+    // Loop start
+    for ( const ch of node.children) {
+      this.scan(ch);
+    }
+  };
+  interfaceOf (fname, text) {
+    if ( false == ( typeof(this.bodies[fname] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.bodies, fname) ) ) {
+      return text;
+    }
+    const list = ( Object.prototype.hasOwnProperty.call(this.bodies, fname) ? this.bodies[fname] : undefined );
+    let parts = [];
+    let cursor = 0;
+    const n = list.length;
+    const __len = text.length;
+    let i = 0;
+    while (i + 1 < n) {
+      const sp = list[i];
+      const ep = list[(i + 1)];
+      if ( sp >= cursor && (ep > sp && ep <= __len) ) {
+        parts.push(text.substring(cursor, sp ));
+        parts.push("{}");
+        cursor = ep;
+      }
+      i = i + 2;
+    };
+    parts.push(text.substring(cursor, __len ));
+    return parts.join("");
+  };
+  measure () {
+    // Loop start
+    for ( const fname of this.names) {
+      const src = ( Object.prototype.hasOwnProperty.call(this.sources, fname) ? this.sources[fname] : undefined );
+      const info = new CheckFileInfo();
+      info.name = fname;
+      info.hash = CheckCache.hashText(src.code);
+      info.iface = CheckCache.hashText(this.interfaceOf(fname, src.code));
+      this.now[fname] = info;
+    }
+  };
+  parse (text) {
+    const lines = text.split("\n");
+    if ( lines.length < 2 ) {
+      return;
+    }
+    if ( lines[0] != "ranger-check-cache 1" ) {
+      return;
+    }
+    this.hadCache = true;
+    this.beforeKey = lines[1];
+    // Loop start
+    for ( let i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if ( i < 2 ) {
+        continue;
+      }
+      const cols = line.split("\t");
+      if ( cols.length == 5 ) {
+        if ( cols[0] == "f" ) {
+          const info = new CheckFileInfo();
+          info.name = cols[1];
+          info.hash = cols[2];
+          info.iface = cols[3];
+          info.clean = cols[4] == "1";
+          this.before[info.name] = info;
+        }
+      }
+    }
+  };
+  decide (ctx) {
+    if ( false == this.hadCache ) {
+      this.reason = "no cache yet";
+      return;
+    }
+    if ( this.beforeKey != this.key ) {
+      this.reason = "the entry, target, flags or Lang.rgr changed";
+      return;
+    }
+    // Loop start
+    {
+      const __rg_list = Object.keys(this.before);
+      for ( let oi = 0; oi < __rg_list.length; oi++) {
+        var oldName = __rg_list[oi];
+        if ( false == ( typeof(this.now[oldName] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.now, oldName) ) ) {
+          this.reason = "a file left the program: " + oldName;
+          return;
+        }
+      }
+    }
+    let unchanged = [];
+    // Loop start
+    for ( const fname of this.names) {
+      const cur = ( Object.prototype.hasOwnProperty.call(this.now, fname) ? this.now[fname] : undefined );
+      if ( false == ( typeof(this.before[fname] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.before, fname) ) ) {
+        this.reason = "a file joined the program: " + fname;
+        return;
+      }
+      const old = ( Object.prototype.hasOwnProperty.call(this.before, fname) ? this.before[fname] : undefined );
+      if ( old.hash == cur.hash ) {
+        if ( old.clean ) {
+          unchanged.push(fname);
+        }
+      } else {
+        if ( old.iface != cur.iface ) {
+          this.reason = "declarations changed in " + fname;
+          return;
+        }
+        const src = ( Object.prototype.hasOwnProperty.call(this.sources, fname) ? this.sources[fname] : undefined );
+        if ( src.code.indexOf("@params") >= 0 ) {
+          this.reason = "a changed file declares a generic class: " + fname;
+          return;
+        }
+      }
+    }
+    const root = ctx.getRoot();
+    // Loop start
+    for ( const fname_1 of unchanged) {
+      root.checkSkipFiles[fname_1] = true;
+    }
+    root.checkSkipping = unchanged.length > 0;
+    this.skipped = unchanged.length;
+    this.reason = "";
+  };
+  write (ctx) {
+    let dirty = {};
+    const root = ctx.getRoot();
+    // Loop start
+    for ( const e of root.compilerErrors) {
+      if ( (typeof(e.node) !== "undefined" && e.node != null )  ) {
+        const en = e.node;
+        if ( (typeof(en.code) !== "undefined" && en.code != null )  ) {
+          dirty[en.getFilename()] = true;
+        }
+      }
+    }
+    let out = [];
+    out.push("ranger-check-cache 1");
+    out.push(this.key);
+    // Loop start
+    for ( const fname of this.names) {
+      const info = ( Object.prototype.hasOwnProperty.call(this.now, fname) ? this.now[fname] : undefined );
+      let clean = "1";
+      if ( ( typeof(dirty[fname] ) != "undefined" && Object.prototype.hasOwnProperty.call(dirty, fname) ) ) {
+        clean = "0";
+      }
+      out.push(((("f\t" + fname) + "\t") + ((info.hash + "\t") + (info.iface + "\t"))) + clean);
+    }
+    return out.join("\n") + "\n";
+  };
+}
+CheckCache.hashText = function(s) {
+  let h1 = 7;
+  let h2 = 11;
+  const n = s.length;
+  let i = 0;
+  while (i < n) {
+    const c = s.charCodeAt(i );
+    h1 = (h1 * 31 + c) % 1000000007;
+    h2 = (h2 * 131 + c) % 998244353;
+    i = i + 1;
+  };
+  return (((n).toString()) + "-") + ((((h1).toString()) + "-") + ((h2).toString()));
+};
 class CollectionAlias  {
   constructor(c) {
     this.ctx = undefined;
@@ -109636,7 +109919,7 @@ class VirtualCompiler  {
     }
     let the_file = "";
     const valid_options = ["l", "Selected language, one of " + allowed_languages.join(", "), "d", "output directory, default directory is \"bin/\"", "o", "output file, default is the source name with the extension of the target", "classdoc", "write class documentation .md file", "operatordoc", "write operator documention into .md file", "apidoc", "write the API documentation artifacts into this subdirectory", "apiformat", "which API artifacts to write: json, markdown, report (default json,markdown)", "format", "Output formatting: \"ranger\" (the default) drops parentheses a target does not need and breaks a long method chain onto one line per call; \"none\" emits exactly what the writers emit", "width", "Line width the formatter aims at, when -format is not none. Defaults to the target ecosystems own: 80 on JavaScript, Dart and C++, 100 elsewhere", "csnamespace", "C# namespace for the generated types", "ktpackage", "Kotlin package for the generated types"];
-    const valid_flags = ["no-color", "Disable colored output", "deadcode", "Eliminate functions which are not called by any other functions", "dead4main", "Eliminate functions and classes which are unreachable from the main function", "forever", "Leave the main program into eternal loop (Go, Swift)", "allowti", "Allow type inference at target lang (creates slightly smaller code)", "plugins-only", "ignore built-in language output and use only plugins", "plugins", "(node compiler only) run specified npm plugins -plugins=\"plugin1,plugin2\"", "strict", "Strict mode. Do not allow automatic unwrapping of optionals outside of try blocks.", "apistrict", "An undocumented public declaration or parameter is an error, not a warning", "apipackage", "Write the packaging the target ecosystem expects: package.json for npm, .csproj and docfx.json for NuGet", "keep-examples", "Emit the functions named by `example` into the output. They are type checked either way; by default they are left out", "docstyle-none", "Do not write documentation comments into the generated code", "check", "Check only: parse, type check and run the analyses of the selected target, then stop. No code is generated and no file is written; the exit status is 1 when there are errors", "strict-ownership", "Print the inferred ownership of each function parameter (borrowed, moved, shared, owned, unknown)", "strict-strings", "Print every charAt/substring on a string whose subject is not an ASCII literal. A string index is the target own unit, so those are the sites that mean different things on different targets", "rust-shared-classes", "Emit Rc<RefCell<T>> for classes the sharing analysis marks as shared (Rust target; the default since the conformance gate closed — kept for compatibility)", "rust-value-classes", "Every class is a plain value struct on Rust (the pre-ownership object model); disables the shared-class Rc<RefCell<T>> emission", "inline-statics", "Expand trivial static forwarders (a single return of an expression over the parameters) at their call sites instead of emitting a call", "native-fast-alloc", "Rust/C++ targets: emit a thread-local size-class freelist allocator (never returns memory to the OS; single-process benchmark/tool builds)", "cpp-shared-classes", "C++ target: hold every class behind a std::shared_ptr, including records the sharing analysis proves are never aliased (the pre-value-class object model)", "cpp-single-thread", "C++ target: reference-count objects WITHOUT atomics (rg_ptr). Same aliasing as std::shared_ptr and no lock-prefixed increment per copy; a pointer copied across threads corrupts the count, so single-threaded builds only", "no-native-generics", "Write every generic class as one class per argument list (History_int) also on targets that have generics of their own", "generics-report", "Print, for each generic class, whether it is written as a generic class of the target", "typescript", "Writes JavaScript code with TypeScript annotations", "esm", "Writes JavaScript code with ESM module syntax", "npm", "Write the package.json to the output directory", "pubspec", "Write pubspec.yaml for a Dart / Flutter package (requires -name= -version= -description=)", "flutter", "When used with -pubspec, emit a Flutter-oriented pubspec.yaml", "nodecli", "Insert node.js command line header #!/usr/bin/env node to the beginning of the JavaScript file", "nodemodule", "Export the classes as Node.js CommonJS modules", "client", "the code is ment to be run in the client environment", "scalafiddle", "scalafiddle.io compatible output", "compiler", "recompile the compiler", "copysrc", "copy all the source codes into the target directory"];
+    const valid_flags = ["no-color", "Disable colored output", "deadcode", "Eliminate functions which are not called by any other functions", "dead4main", "Eliminate functions and classes which are unreachable from the main function", "forever", "Leave the main program into eternal loop (Go, Swift)", "allowti", "Allow type inference at target lang (creates slightly smaller code)", "plugins-only", "ignore built-in language output and use only plugins", "plugins", "(node compiler only) run specified npm plugins -plugins=\"plugin1,plugin2\"", "strict", "Strict mode. Do not allow automatic unwrapping of optionals outside of try blocks.", "apistrict", "An undocumented public declaration or parameter is an error, not a warning", "apipackage", "Write the packaging the target ecosystem expects: package.json for npm, .csproj and docfx.json for NuGet", "keep-examples", "Emit the functions named by `example` into the output. They are type checked either way; by default they are left out", "docstyle-none", "Do not write documentation comments into the generated code", "incremental", "With -check: keep a cache beside the output (.<name>.check in -d) and leave out the function bodies of files that did not change and had no errors, while no declaration changed. Not for C++, Rust, Swift and Go, whose analyses read every body", "check", "Check only: parse, type check and run the analyses of the selected target, then stop. No code is generated and no file is written; the exit status is 1 when there are errors", "strict-ownership", "Print the inferred ownership of each function parameter (borrowed, moved, shared, owned, unknown)", "strict-strings", "Print every charAt/substring on a string whose subject is not an ASCII literal. A string index is the target own unit, so those are the sites that mean different things on different targets", "rust-shared-classes", "Emit Rc<RefCell<T>> for classes the sharing analysis marks as shared (Rust target; the default since the conformance gate closed — kept for compatibility)", "rust-value-classes", "Every class is a plain value struct on Rust (the pre-ownership object model); disables the shared-class Rc<RefCell<T>> emission", "inline-statics", "Expand trivial static forwarders (a single return of an expression over the parameters) at their call sites instead of emitting a call", "native-fast-alloc", "Rust/C++ targets: emit a thread-local size-class freelist allocator (never returns memory to the OS; single-process benchmark/tool builds)", "cpp-shared-classes", "C++ target: hold every class behind a std::shared_ptr, including records the sharing analysis proves are never aliased (the pre-value-class object model)", "cpp-single-thread", "C++ target: reference-count objects WITHOUT atomics (rg_ptr). Same aliasing as std::shared_ptr and no lock-prefixed increment per copy; a pointer copied across threads corrupts the count, so single-threaded builds only", "no-native-generics", "Write every generic class as one class per argument list (History_int) also on targets that have generics of their own", "generics-report", "Print, for each generic class, whether it is written as a generic class of the target", "typescript", "Writes JavaScript code with TypeScript annotations", "esm", "Writes JavaScript code with ESM module syntax", "npm", "Write the package.json to the output directory", "pubspec", "Write pubspec.yaml for a Dart / Flutter package (requires -name= -version= -description=)", "flutter", "When used with -pubspec, emit a Flutter-oriented pubspec.yaml", "nodecli", "Insert node.js command line header #!/usr/bin/env node to the beginning of the JavaScript file", "nodemodule", "Export the classes as Node.js CommonJS modules", "client", "the code is ment to be run in the client environment", "scalafiddle", "scalafiddle.io compatible output", "compiler", "recompile the compiler", "copysrc", "copy all the source codes into the target directory"];
     const parser_pragmas = ["@noinfix(true)", "disable operator infix parsing and automatic type definition checking "];
     if ( ( typeof(params.flags["compiler"] ) != "undefined" && Object.prototype.hasOwnProperty.call(params.flags, "compiler") ) ) {
       cli.printHeader();
@@ -110074,7 +110357,7 @@ class VirtualCompiler  {
     console.log("");
     if ( rustOriginal != "" && the_lang == "rust" ) {
       if ( appCtx.hasCompilerFlag("check") ) {
-        console.log(cli.success("Check passed (Rust subset and move checks, nothing written)"));
+        console.log(cli.success("Check passed (Rust subset and move checks, no output written)"));
         res.ctx = appCtx;
         return res;
       }
@@ -110129,6 +110412,55 @@ class VirtualCompiler  {
         flowParser.CreateRTTI(node, appCtx, wr);
       }
       appCtx.initOpList();
+      let checkCache;
+      const checkCacheDir = the_target_dir;
+      const checkCacheName = "." + (the_target + ".check");
+      if ( appCtx.hasCompilerFlag("check") && appCtx.hasCompilerFlag("incremental") ) {
+        const tl = appCtx.targetLangName;
+        const fullTarget = ((tl == "cpp" || tl == "rust") || tl == "swift6") || tl == "go";
+        const verifying = ( typeof(params.flags["verify"] ) != "undefined" && Object.prototype.hasOwnProperty.call(params.flags, "verify") ) || ( typeof(params.flags["verify-all"] ) != "undefined" && Object.prototype.hasOwnProperty.call(params.flags, "verify-all") );
+        const cc = new CheckCache();
+        let keyParts = [];
+        keyParts.push("rgrc 4.1.0");
+        keyParts.push(root_file);
+        keyParts.push(tl);
+        // Loop start
+        {
+          const __rg_list = Object.keys(params.flags);
+          for ( let fki = 0; fki < __rg_list.length; fki++) {
+            var fk = __rg_list[fki];
+            keyParts.push("-" + fk);
+          }
+        }
+        // Loop start
+        {
+          const __rg_list = Object.keys(params.params);
+          for ( let pki = 0; pki < __rg_list.length; pki++) {
+            var pk = __rg_list[pki];
+            keyParts.push(("-" + pk) + ("=" + ( Object.prototype.hasOwnProperty.call(params.params, pk) ? params.params[pk] : undefined )));
+          }
+        }
+        keyParts.push(CheckCache.hashText(lang_str));
+        cc.key = keyParts.join(" ");
+        cc.scan(node);
+        cc.measure();
+        if ( fullTarget || verifying ) {
+          cc.reason = "every body is walked for " + tl;
+        } else {
+          if ( operatorsOf_17.filec95exists_18(env, checkCacheDir, checkCacheName) ) {
+            const prevText = operatorsOf_17.readc95file_18(
+              env,
+              checkCacheDir,
+              checkCacheName
+            );
+            if ( (typeof(prevText) !== "undefined" && prevText != null )  ) {
+              cc.parse(prevText);
+            }
+          }
+          cc.decide(appCtx);
+        }
+        checkCache = cc;
+      }
       cli.step(2, "Analyzing code");
       flowParser.StartWalk(node, appCtx, wr);
       flowParser.SolveAsyncFuncs(root, appCtx, wr);
@@ -110186,6 +110518,18 @@ class VirtualCompiler  {
         }
       }
       if ( appCtx.hasCompilerFlag("check") ) {
+        if ( (typeof(checkCache) !== "undefined" && checkCache != null )  ) {
+          const ccDone = checkCache;
+          if ( false == require("fs").existsSync( checkCacheDir ) ) {
+            require("fs").mkdirSync( checkCacheDir, { recursive: true });
+          }
+          require("fs").writeFileSync( checkCacheDir + "/"  + checkCacheName, ccDone.write(appCtx));
+          if ( ccDone.skipped > 0 ) {
+            console.log((("incremental: the bodies of " + ((ccDone.skipped).toString())) + " unchanged files were not walked, ") + (((ccDone.names.length - ccDone.skipped).toString()) + " were"));
+          } else {
+            console.log("incremental: every body walked (" + (ccDone.reason + ")"));
+          }
+        }
         VirtualCompiler.displayCompilerErrorsWithCLI(appCtx, cli);
         if ( appCtx.compilerErrors.length > 0 ) {
           cli.printFailure(appCtx.compilerErrors.length);
@@ -110193,7 +110537,7 @@ class VirtualCompiler  {
           res.errorMessage = "Errors during check";
         } else {
           console.log("");
-          console.log(cli.success(("Check passed (" + appCtx.targetLangName) + " analyses, nothing written)"));
+          console.log(cli.success(("Check passed (" + appCtx.targetLangName) + " analyses, no output written)"));
         }
         res.ctx = appCtx;
         return res;

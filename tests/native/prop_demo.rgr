@@ -1,0 +1,93 @@
+; prop_demo — lib/prop/RgProp.rgr on every target.
+;
+; Each property prints one report line. tests/prop-targets.test.ts compiles
+; this to every target, checks the es6 lines (the smallest failing values are
+; known: they are what shrinking must reach) and compares every other target
+; with es6 byte for byte, so a seed gives the same cases everywhere.
+
+Import "prop/RgProp.rgr"
+
+class PropDemo {
+
+  ; a buggy maximum: it forgets the last item
+  sfn badMax:int (xs:[int]) {
+    def best:int -1000
+    def i:int 0
+    while (i < ((array_length xs) - 1)) {
+      def x:int (itemAt xs i)
+      if (x > best) {
+        best = x
+      }
+      i = i + 1
+    }
+    return best
+  }
+
+  sfn main@(main):void () {
+    def lists:PropGen (PropGen.listOf((PropGen.ints(-20 20)) 8))
+
+    ; holds: reversing twice gives the list back
+    print (Prop.report((Prop.check("reverse twice" lists 100 7 (fn:boolean (v:PropValue) {
+      def xs:[int] (v.nums())
+      def back:[int]
+      def n:int (array_length xs)
+      def i:int (n - 1)
+      while (i >= 0) {
+        push back (itemAt xs i)
+        i = i - 1
+      }
+      def again:[int]
+      i = n - 1
+      while (i >= 0) {
+        push again (itemAt back i)
+        i = i - 1
+      }
+      def k:int 0
+      while (k < n) {
+        if ((itemAt again k) != (itemAt xs k)) {
+          return false
+        }
+        k = k + 1
+      }
+      return true
+    })))))
+
+    ; fails: smallest is [7]
+    print (Prop.report((Prop.check("all below seven" lists 200 1 (fn:boolean (v:PropValue) {
+      for v.items it:PropValue i {
+        if (it.num >= 7) {
+          return false
+        }
+      }
+      return true
+    })))))
+
+    ; fails: badMax misses the last item; smallest is [0]
+    print (Prop.report((Prop.check("max is in the list" lists 200 3 (fn:boolean (v:PropValue) {
+      def xs:[int] (v.nums())
+      if ((array_length xs) == 0) {
+        return true
+      }
+      def m:int (PropDemo.badMax(xs))
+      for xs x:int i {
+        if (x == m) {
+          return true
+        }
+      }
+      return false
+    })))))
+
+    ; fails: smallest is "ab"
+    print (Prop.report((Prop.check("no ab" (PropGen.text("abc" 10)) 300 5 (fn:boolean (v:PropValue) {
+      return ((indexOf v.text "ab") < 0)
+    })))))
+
+    ; fails: smallest is (5, 5)
+    def pairs:PropGen (PropGen.tuple2((PropGen.ints(0 20)) (PropGen.ints(0 20))))
+    print (Prop.report((Prop.check("one of two below five" pairs 500 11 (fn:boolean (v:PropValue) {
+      def a:PropValue (v.at(0))
+      def b:PropValue (v.at(1))
+      return ((a.num < 5) || (b.num < 5))
+    })))))
+  }
+}

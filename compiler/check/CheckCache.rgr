@@ -1,0 +1,249 @@
+; SPDX-License-Identifier: MIT
+;
+; `-check -incremental`: skip the bodies of the files that did not change.
+;
+; A check walks every function body of the program (the flow pass), and on
+; the compiler itself that is more than half the time. A body's errors depend
+; on the body and on the declarations it can see: classes, fields, method
+; signatures and operators, which the collect pass reads from every file
+; anyway. So when no file's declarations changed, a body that did not change
+; gives the errors it gave last time, and a file whose bodies gave none last
+; time can be left out of the walk.
+;
+; The cache keeps, per source file of the program, a hash of its text, a hash
+; of its text with the function bodies cut out (its "interface"), and whether
+; the last check found an error in it. A run skips the bodies of a file when
+;   - the cache was written for the same entry file, target, flags and Lang.rgr,
+;   - no file was added or removed,
+;   - every changed file has the interface it had, and declares no generic
+;     class (an instance made by a skipped body would go unchecked),
+;   - the file itself is unchanged and was clean.
+; Anything else walks everything, as `-check` without the flag does. Bodies
+; of generic instances are always walked (RangerFlowParser.walkFunctionBody).
+
+class CheckFileInfo {
+  def name:string ""
+  def hash:string ""
+  def iface:string ""
+  def clean:boolean false
+}
+
+class CheckCache {
+  def key:string ""
+  def sources:[string:SourceCode]
+  def names:[string]
+  ; per file: the [sp ep] pairs of its function bodies, in source order
+  def bodies:[string:[int]]
+  def now:[string:CheckFileInfo]
+  def before:[string:CheckFileInfo]
+  def beforeKey:string ""
+  def hadCache:boolean false
+  def reason:string ""
+  def skipped:int 0
+
+  static fn hashText:string (s:string) {
+    def h1:int 7
+    def h2:int 11
+    def n:int (strlen s)
+    def i:int 0
+    while (i < n) {
+      def c:int (charAt s i)
+      h1 = (((h1 * 31) + c) % 1000000007)
+      h2 = (((h2 * 131) + c) % 998244353)
+      i = i + 1
+    }
+    return (((to_string n) + "-") + (((to_string h1) + "-") + (to_string h2)))
+  }
+
+  fn addBody:void (fname:string body:CodeNode) {
+    if (false == (has bodies fname)) {
+      def fresh:[int]
+      set bodies fname fresh
+    }
+    def list:[int] (unwrap (get bodies fname))
+    push list body.sp
+    push list body.ep
+  }
+
+  ; every source file the tree holds, and the bodies of its fn / sfn /
+  ; Constructor definitions
+  fn scan:void (node:CodeNode) {
+    if (!null? node.code) {
+      def src:SourceCode (unwrap node.code)
+      def fname:string src.filename
+      if (fname != "") {
+        if (false == (has sources fname)) {
+          set sources fname src
+          push names fname
+        }
+        def cnt:int (array_length node.children)
+        if (node.expression && (cnt >= 3)) {
+          def idx:int 0
+          def scanning:boolean true
+          while (scanning && (idx < cnt)) {
+            def lead:CodeNode (itemAt node.children idx)
+            if (lead.vref == "static") {
+              idx = idx + 1
+            } {
+              scanning = false
+            }
+          }
+          if (idx < cnt) {
+            def headNode:CodeNode (itemAt node.children idx)
+            def head:string headNode.vref
+            if (((head == "fn") || (head == "sfn")) && ((idx + 3) < cnt)) {
+              this.addBody(fname (itemAt node.children (idx + 3)))
+            }
+            if ((head == "Constructor") && ((idx + 2) < cnt)) {
+              this.addBody(fname (itemAt node.children (idx + 2)))
+            }
+          }
+        }
+      }
+    }
+    for node.children ch:CodeNode i {
+      this.scan(ch)
+    }
+  }
+
+  ; the file's text without its function bodies
+  fn interfaceOf:string (fname:string text:string) {
+    if (false == (has bodies fname)) {
+      return text
+    }
+    def list:[int] (unwrap (get bodies fname))
+    def parts:[string]
+    def cursor:int 0
+    def n:int (array_length list)
+    def len:int (strlen text)
+    def i:int 0
+    while ((i + 1) < n) {
+      def sp:int (itemAt list i)
+      def ep:int (itemAt list (i + 1))
+      if ((sp >= cursor) && ((ep > sp) && (ep <= len))) {
+        push parts (substring text cursor sp)
+        push parts "{}"
+        cursor = ep
+      }
+      i = i + 2
+    }
+    push parts (substring text cursor len)
+    return (join parts "")
+  }
+
+  fn measure:void () {
+    for names fname:string i {
+      def src:SourceCode (unwrap (get sources fname))
+      def info:CheckFileInfo (new CheckFileInfo)
+      info.name = fname
+      info.hash = (CheckCache.hashText(src.code))
+      info.iface = (CheckCache.hashText((this.interfaceOf(fname src.code))))
+      set now fname info
+    }
+  }
+
+  ; the cache file: a header line, the key, then one line per file
+  ;   f <tab> name <tab> hash <tab> iface <tab> 1|0
+  fn parse:void (text:string) {
+    def lines:[string] (strsplit text "\n")
+    if ((array_length lines) < 2) {
+      return
+    }
+    if ((itemAt lines 0) != "ranger-check-cache 1") {
+      return
+    }
+    hadCache = true
+    beforeKey = (itemAt lines 1)
+    for lines line:string i {
+      if (i < 2) {
+        continue
+      }
+      def cols:[string] (strsplit line "\t")
+      if ((array_length cols) == 5) {
+        if ((itemAt cols 0) == "f") {
+          def info:CheckFileInfo (new CheckFileInfo)
+          info.name = (itemAt cols 1)
+          info.hash = (itemAt cols 2)
+          info.iface = (itemAt cols 3)
+          info.clean = ((itemAt cols 4) == "1")
+          set before info.name info
+        }
+      }
+    }
+  }
+
+  ; which files' bodies this run leaves out (into ctx.checkSkipFiles)
+  fn decide:void (ctx:RangerAppWriterContext) {
+    if (false == hadCache) {
+      reason = "no cache yet"
+      return
+    }
+    if (beforeKey != key) {
+      reason = "the entry, target, flags or Lang.rgr changed"
+      return
+    }
+    for (keys before) oldName:string oi {
+      if (false == (has now oldName)) {
+        reason = ("a file left the program: " + oldName)
+        return
+      }
+    }
+    def unchanged:[string]
+    for names fname:string i {
+      def cur:CheckFileInfo (unwrap (get now fname))
+      if (false == (has before fname)) {
+        reason = ("a file joined the program: " + fname)
+        return
+      }
+      def old:CheckFileInfo (unwrap (get before fname))
+      if (old.hash == cur.hash) {
+        if (old.clean) {
+          push unchanged fname
+        }
+      } {
+        if (old.iface != cur.iface) {
+          reason = ("declarations changed in " + fname)
+          return
+        }
+        def src:SourceCode (unwrap (get sources fname))
+        if ((indexOf src.code "@params") >= 0) {
+          reason = ("a changed file declares a generic class: " + fname)
+          return
+        }
+      }
+    }
+    def root:RangerAppWriterContext (ctx.getRoot())
+    for unchanged fname:string i {
+      set root.checkSkipFiles fname true
+    }
+    root.checkSkipping = ((array_length unchanged) > 0)
+    skipped = (array_length unchanged)
+    reason = ""
+  }
+
+  ; the cache for the next run: a file is clean when no error points into it
+  fn write:string (ctx:RangerAppWriterContext) {
+    def dirty:[string:boolean]
+    def root:RangerAppWriterContext (ctx.getRoot())
+    for root.compilerErrors e:RangerCompilerMessage i {
+      if (!null? e.node) {
+        def en:CodeNode (unwrap e.node)
+        if (!null? en.code) {
+          set dirty (en.getFilename()) true
+        }
+      }
+    }
+    def out:[string]
+    push out "ranger-check-cache 1"
+    push out key
+    for names fname:string i {
+      def info:CheckFileInfo (unwrap (get now fname))
+      def clean:string "1"
+      if (has dirty fname) {
+        clean = "0"
+      }
+      push out (((("f\t" + fname) + "\t") + ((info.hash + "\t") + (info.iface + "\t"))) + clean)
+    }
+    return ((join out "\n") + "\n")
+  }
+}

@@ -2754,6 +2754,29 @@ class RangerRustClassWriter {
             }
           }
         }
+        ; `(call obj m (name))`: the local handed to a parameter the callee
+        ; takes by `&mut` (the hasFnCall case below, in method-call form)
+        if ((array_length item.children) >= 4) {
+          def nmCArgs:CodeNode (itemAt item.children 3)
+          def nmCFd@(optional):RangerAppFunctionDesc item.fnDesc
+          for nmCArgs.children nmCA:CodeNode nmCAi {
+            if ((array_length nmCA.ns) == 1) {
+              if (this.rustNmIsName((itemAt nmCA.ns 0) srcName cName)) {
+                if (null? nmCFd) {
+                  nmNeeds = true
+                } {
+                  def nmCFdD:RangerAppFunctionDesc (unwrap nmCFd)
+                  if ((array_length nmCFdD.params) > nmCAi) {
+                    def nmCP:RangerAppParamDesc (itemAt nmCFdD.params nmCAi)
+                    if ((nmCP.rust_borrow_type == 2) || nmCP.needs_cpp_reference) {
+                      nmNeeds = true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
       if (item.hasFnCall) {
         ; `f(name)` where the callee takes that parameter by `&mut`
@@ -2773,7 +2796,8 @@ class RangerRustClassWriter {
                   def nmFdD:RangerAppFunctionDesc (unwrap nmFd)
                   if ((array_length nmFdD.params) > nmAi) {
                     def nmP:RangerAppParamDesc (itemAt nmFdD.params nmAi)
-                    if (nmP.rust_borrow_type == 2) {
+                    ; needs_cpp_reference alone also makes it `&mut T`
+                    if ((nmP.rust_borrow_type == 2) || nmP.needs_cpp_reference) {
                       nmNeeds = true
                     }
                   } {

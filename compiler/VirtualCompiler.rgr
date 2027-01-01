@@ -9,6 +9,7 @@ Import "DictNode.rgr"
 Import "CmdParams.rgr"
 Import "RangerDocGenerator.rgr"
 Import "StaticAnalysis.rgr"
+Import "./check/CheckCache.rgr"
 Import "./alias/CollectionAlias.rgr"
 Import "RangerLLVMPipeline.rgr"
 Import "./frontend/rust/lower/RustLower.rgr"
@@ -641,6 +642,7 @@ class tester {
       'apipackage' 'Write the packaging the target ecosystem expects: package.json for npm, .csproj and docfx.json for NuGet'
       'keep-examples' 'Emit the functions named by `example` into the output. They are type checked either way; by default they are left out'
       'docstyle-none' 'Do not write documentation comments into the generated code'
+      'incremental' 'With -check: keep a cache beside the output (.<name>.check in -d) and leave out the function bodies of files that did not change and had no errors, while no declaration changed. Not for C++, Rust, Swift and Go, whose analyses read every body'
       'check' 'Check only: parse, type check and run the analyses of the selected target, then stop. No code is generated and no file is written; the exit status is 1 when there are errors'
       'strict-ownership' 'Print the inferred ownership of each function parameter (borrowed, moved, shared, owned, unknown)'
       'strict-strings' 'Print every charAt/substring on a string whose subject is not an ASCII literal. A string index is the target own unit, so those are the sites that mean different things on different targets'
@@ -1192,7 +1194,7 @@ class tester {
     ; on the rest.
     if ((rustOriginal != "") && (the_lang == "rust")) {
       if (appCtx.hasCompilerFlag("check")) {
-        print (cli.success("Check passed (Rust subset and move checks, nothing written)"))
+        print (cli.success("Check passed (Rust subset and move checks, no output written)"))
         res.ctx = appCtx
         return res
       }
@@ -1254,6 +1256,46 @@ class tester {
       }
 
       appCtx.initOpList()
+
+      ; -check -incremental: leave out the bodies of unchanged, clean files
+      ; (compiler/check/CheckCache.rgr). Targets whose static analysis reads
+      ; every body (C++, Rust, Swift, Go) and -verify always walk everything.
+      def checkCache@(optional):CheckCache
+      def checkCacheDir:string the_target_dir
+      def checkCacheName:string ("." + (the_target + ".check"))
+      if ((appCtx.hasCompilerFlag("check")) && (appCtx.hasCompilerFlag("incremental"))) {
+        def tl:string appCtx.targetLangName
+        def fullTarget:boolean ((((tl == "cpp") || (tl == "rust")) || (tl == "swift6")) || (tl == "go"))
+        def verifying:boolean ((has params.flags "verify") || (has params.flags "verify-all"))
+        def cc:CheckCache (new CheckCache)
+        def keyParts:[string]
+        push keyParts "rgrc 4.1.0"
+        push keyParts root_file
+        push keyParts tl
+        for (keys params.flags) fk:string fki {
+          push keyParts ("-" + fk)
+        }
+        for (keys params.params) pk:string pki {
+          push keyParts (("-" + pk) + ("=" + (unwrap (get params.params pk))))
+        }
+        push keyParts (CheckCache.hashText((unwrap lang_str)))
+        cc.key = (join keyParts " ")
+        cc.scan(node)
+        cc.measure()
+        if (fullTarget || verifying) {
+          cc.reason = ("every body is walked for " + tl)
+        } {
+          if (file_exists env checkCacheDir checkCacheName) {
+            def prevText@(optional):string (read_file env checkCacheDir checkCacheName)
+            if (!null? prevText) {
+              cc.parse((unwrap prevText))
+            }
+          }
+          cc.decide(appCtx)
+        }
+        checkCache = cc
+      }
+
       cli.step(2 "Analyzing code")
 
       flowParser.StartWalk (node appCtx (unwrap wr))
@@ -1350,6 +1392,18 @@ class tester {
       ; phases a writer runs itself (a target's own emission errors) are not
       ; part of it.
       if (appCtx.hasCompilerFlag("check")) {
+        if (!null? checkCache) {
+          def ccDone:CheckCache (unwrap checkCache)
+          if (false == (dir_exists checkCacheDir)) {
+            create_dir checkCacheDir
+          }
+          write_file checkCacheDir checkCacheName (ccDone.write(appCtx))
+          if (ccDone.skipped > 0) {
+            print ((("incremental: the bodies of " + (to_string ccDone.skipped)) + " unchanged files were not walked, ") + ((to_string ((array_length ccDone.names) - ccDone.skipped)) + " were"))
+          } {
+            print ("incremental: every body walked (" + (ccDone.reason + ")"))
+          }
+        }
         VirtualCompiler.displayCompilerErrorsWithCLI(appCtx cli)
         if ( ( array_length appCtx.compilerErrors ) > 0 ) {
           cli.printFailure((array_length appCtx.compilerErrors))
@@ -1357,7 +1411,7 @@ class tester {
           res.errorMessage = "Errors during check"
         } {
           print ""
-          print (cli.success(("Check passed (" + appCtx.targetLangName + " analyses, nothing written)")))
+          print (cli.success(("Check passed (" + appCtx.targetLangName + " analyses, no output written)")))
         }
         res.ctx = appCtx
         return res

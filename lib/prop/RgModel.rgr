@@ -1,0 +1,149 @@
+; SPDX-License-Identifier: MIT
+;
+; RgModel — model checking of a state machine, the same on every target.
+;
+; A model is a start state, a `next` function that lists the steps a state
+; can take (each a name and the state it leads to), and an invariant that
+; every reachable state must keep. Model.check walks every reachable state
+; breadth first, so the first state that breaks the invariant is reached by
+; the SHORTEST sequence of steps, and that sequence is the report:
+;
+;     def r:ModelResult (Model.check("die hard" (PropValue.ofNums(3 ([] _:int ( 0 0 ))))
+;         10000 true
+;         (fn:[ModelStep] (s:PropValue) { … Model.step("fill big" …) … })
+;         (fn:boolean (s:PropValue) { return ((s.at(1)).num != 4) })))
+;     print (Model.report(r))
+;     ; die hard: FAILED after 6 steps (… states): fill big, … -> (3, 4)
+;
+; A state is a PropValue (lib/prop/RgProp.rgr); two states are the same when
+; their show() text is. With `deadlocks` true a state with no steps is a
+; failure too. `maxStates` bounds the walk: a model that has more states
+; reports how many it saw and that the walk was cut, not that it holds.
+
+Import "prop/RgProp.rgr"
+
+class ModelStep {
+  def name:string ""
+  def state:PropValue (new PropValue)
+}
+
+class ModelResult {
+  def name:string ""
+  def ok:boolean true
+  ; "", "invariant" or "deadlock"
+  def broken:string ""
+  def states:int 0
+  def depth:int 0
+  def cut:boolean false
+  def trace:[string]
+  def last:PropValue
+}
+
+class Model {
+
+  sfn step:ModelStep (name:string state:PropValue) {
+    def s:ModelStep (new ModelStep)
+    s.name = name
+    s.state = state
+    return s
+  }
+
+  ; the step names from the start state to state `at`
+  sfn traceTo:[string] (at:int parent:[int] via:[string]) {
+    def back:[string]
+    def i:int at
+    while (i > 0) {
+      push back (itemAt via i)
+      i = (itemAt parent i)
+    }
+    def out:[string]
+    def k:int ((array_length back) - 1)
+    while (k >= 0) {
+      push out (itemAt back k)
+      k = k - 1
+    }
+    return out
+  }
+
+  sfn check:ModelResult (name:string init:PropValue maxStates:int deadlocks:boolean next:(_:[ModelStep] (s:PropValue)) invariant:(_:boolean (s:PropValue))) {
+    def r:ModelResult (new ModelResult)
+    r.name = name
+    def queue:[PropValue]
+    def parent:[int]
+    def via:[string]
+    def level:[int]
+    def seen:[string:int]
+    push queue init
+    push parent -1
+    push via ""
+    push level 0
+    set seen (init.show()) 0
+    def head:int 0
+    while (head < (array_length queue)) {
+      def s:PropValue (itemAt queue head)
+      def d:int (itemAt level head)
+      if (d > r.depth) {
+        r.depth = d
+      }
+      def holds:boolean (invariant(s))
+      if (holds == false) {
+        r.ok = false
+        r.broken = "invariant"
+      }
+      def steps:[ModelStep] (next(s))
+      if (r.ok && deadlocks) {
+        if ((array_length steps) == 0) {
+          r.ok = false
+          r.broken = "deadlock"
+        }
+      }
+      if (r.ok == false) {
+        r.states = (array_length queue)
+        r.depth = d
+        r.trace = (Model.traceTo(head parent via))
+        r.last = s
+        return r
+      }
+      for steps st:ModelStep i {
+        def key:string (st.state.show())
+        if ((has seen key) == false) {
+          if ((array_length queue) >= maxStates) {
+            r.cut = true
+          } {
+            set seen key (array_length queue)
+            push queue st.state
+            push parent head
+            push via st.name
+            push level (d + 1)
+          }
+        }
+      }
+      head = head + 1
+    }
+    r.states = (array_length queue)
+    return r
+  }
+
+  sfn report:string (r:ModelResult) {
+    if r.ok {
+      if r.cut {
+        return (((r.name + ": no failure in the first ") + (to_string r.states)) + " states (walk cut)")
+      }
+      return (((((r.name + ": ok, ") + (to_string r.states)) + " states, depth ") + (to_string r.depth)))
+    }
+    def what:string "invariant broken"
+    if (r.broken == "deadlock") {
+      what = "deadlock"
+    }
+    def lastS:string ""
+    if (!null? r.last) {
+      def lv:PropValue (unwrap r.last)
+      lastS = (lv.show())
+    }
+    def steps:string "start"
+    if ((array_length r.trace) > 0) {
+      steps = (join r.trace ", ")
+    }
+    return (((((((((r.name + ": FAILED, ") + what) + " after ") + (to_string (array_length r.trace))) + " steps (") + (to_string r.states)) + " states seen): ") + steps) + " -> " + lastS)
+  }
+}
