@@ -1,0 +1,102 @@
+; SPDX-License-Identifier: MIT
+
+; FieldReach.rgr — can a call read or write a field by its own path?
+;
+; `this.inverseDct(c.samples origin)` hands a field to a method that writes it.
+; The Rust writer calls with a local and puts it back afterwards, because the
+; callee holds `&mut self`. A COPY into that local is right whatever the callee
+; does, and costs the whole buffer for every call: a JPEG decoder copied its
+; picture once for each 8x8 block. When nothing the callee can reach names the
+; field, the value can be MOVED out for the call instead.
+;
+; The answer goes by name over every method a call could mean, so it says "yes"
+; too often and never "no" wrongly: an unknown callee or a function value is a
+; "yes".
+
+Import "../RangerAppParamDesc.rgr"
+Import "../RangerAppFunctionDesc.rgr"
+Import "../RangerAppClassDesc.rgr"
+Import "../RangerAppWriterContext.rgr"
+Import "../ast/RangerAppEnums.rgr"
+Import "../ast/CodeNode.rgr"
+
+class FieldReachMethods {
+  def items:[RangerAppFunctionDesc]
+}
+
+class FieldReach {
+  def byName:[string:FieldReachMethods]
+  def answers:[string:boolean]
+
+  fn collect:void (ctx:RangerAppWriterContext) {
+    def root:RangerAppWriterContext (ctx.getRoot())
+    for root.definedClasses cl:RangerAppClassDesc i {
+      for cl.methods m:RangerAppFunctionDesc mi {
+        this.add(m)
+      }
+      for cl.static_methods sm:RangerAppFunctionDesc si {
+        this.add(sm)
+      }
+    }
+  }
+
+  fn add:void (m:RangerAppFunctionDesc) {
+    if ((has byName m.name) == false) {
+      set byName m.name (new FieldReachMethods())
+    }
+    def list:FieldReachMethods (unwrap (get byName m.name))
+    push list.items m
+  }
+
+  fn reaches:boolean (method:string field:string) {
+    def key:string ((method + ".") + field)
+    if (has answers key) {
+      return (unwrap (get answers key))
+    }
+    def visited:[string]
+    def res:boolean (this.methodTouches(method field visited))
+    set answers key res
+    return res
+  }
+
+  fn methodTouches:boolean (method:string field:string visited:[string]) {
+    if ((indexOf visited method) >= 0) { return false }
+    push visited method
+    if ((has byName method) == false) { return true }
+    def list:FieldReachMethods (unwrap (get byName method))
+    for list.items m:RangerAppFunctionDesc i {
+      if (null? m.fnBody) { return true }
+      if (this.nodeTouches((unwrap m.fnBody) field visited)) { return true }
+    }
+    return false
+  }
+
+  fn nodeTouches:boolean (n:CodeNode field:string visited:[string]) {
+    if (n.vref == field) { return true }
+    for n.ns part:string pi {
+      if (part == field) { return true }
+    }
+    if (n.has_lambda || n.has_lambda_call) { return true }
+    def cnt:int (array_length n.children)
+    if (cnt > 0) {
+      def first:CodeNode (itemAt n.children 0)
+      if (first.vref == "new") { return true }
+      if (n.hasFnCall || n.has_call) {
+        def callee:string first.vref
+        if ((array_length first.ns) > 0) {
+          callee = (itemAt first.ns ((array_length first.ns) - 1))
+        }
+        if n.has_call {
+          if (cnt < 3) { return true }
+          def nameN:CodeNode (itemAt n.children 2)
+          callee = nameN.vref
+        }
+        if (this.methodTouches(callee field visited)) { return true }
+      }
+    }
+    for n.children c:CodeNode i {
+      if (this.nodeTouches(c field visited)) { return true }
+    }
+    return false
+  }
+}

@@ -1,0 +1,21 @@
+; The local cannot stand for its source here: the field or the local is
+; assigned again. The copy is kept, and the compiler says so.
+class Box {
+    def samples:int_buffer (int_buffer_alloc 2)
+    fn reset:void () {
+        samples = (int_buffer_alloc 2)
+    }
+}
+class Main {
+    sfn m@(main):void () {
+        def b:Box (new Box())
+        def o:int_buffer b.samples
+        b.reset()
+        int_buffer_set o 0 7
+        print ("old " + (int_buffer_get o 0) + " new " + (int_buffer_get b.samples 0))
+        def c:int_buffer b.samples
+        c = (int_buffer_alloc 2)
+        int_buffer_set c 0 8
+        print ("own " + (int_buffer_get c 0) + " src " + (int_buffer_get b.samples 0))
+    }
+}

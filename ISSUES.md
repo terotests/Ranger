@@ -4430,3 +4430,44 @@ generic-struct instantiation instead of a Ranger generic class.
 ### Status
 
 Open (September 2026).
+
+## Issue #107: a write through a local that names a collection was lost on Rust and C++
+
+### Reproduction
+
+```ranger
+def out:int_buffer c.samples
+int_buffer_set out 0 7
+print (int_buffer_get c.samples 0)     ; 7 on JavaScript and Go, 0 on Rust and C++
+```
+
+Arrays, maps and buffers are references (SPEC_SEMANTICS 4.1). Rust wrote
+`let mut out = c.borrow().samples.clone()` and C++ a `std::vector` copy, for
+a field of another object, a field of `this` and a second local alike, and
+neither compiler said anything. A JPEG decoder that was right on JavaScript
+and Go answered wrong pixels as Rust.
+
+### Fix
+
+`compiler/alias/CollectionAlias.rgr` runs before the analysis for `-l=rust`
+and `-l=cpp` and reads such a local as the place it names when something
+writes through it. A local whose source path is assigned again in its scope,
+or which is assigned itself or captured by a function value, keeps its copy,
+and the compiler prints a `[WARN]` naming it.
+
+The Rust writer needed four repairs that this brought up: the write-back of a
+field kept in its own cell, a map or double buffer field read into a local
+(E0507), operands that read through the handle being written, and a buffer
+field passed to a `&mut` parameter, which is moved out for the call rather
+than copied when the callee cannot reach it (`compiler/alias/FieldReach.rgr`).
+
+### Still open
+
+- A field that stores another collection (`b.next = b.samples`) is a copy on
+  Rust and C++.
+- Go: `push` through a local is not seen by the field, as a slice header is a
+  value.
+
+### Status
+
+Fixed (January 2027) for locals. Gated by `tests/collection-alias.test.ts`.

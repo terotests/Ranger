@@ -1,0 +1,103 @@
+; Cases where the local must or must not be read as its source.
+class Table {
+    def lookup:int_buffer (int_buffer_alloc 4)
+    def names:[string]
+    def counts:[string:int]
+    def data:buffer (buffer_alloc 4)
+    def reals:double_buffer (double_buffer_alloc 2)
+    fn reset:void () {
+        lookup = (int_buffer_alloc 4)
+    }
+}
+class Holder {
+    def table:Table (new Table())
+    def total:int 0
+    fn fill:void (out:int_buffer v:int) {
+        int_buffer_set out 2 v
+    }
+    fn nested:void () {
+        def out:int_buffer table.lookup
+        def i:int 0
+        while (i < 4) {
+            if (i != 1) {
+                int_buffer_set out i ((int_buffer_get out i) + i)
+            }
+            i = (i + 1)
+        }
+    }
+    fn viaCall:void () {
+        def out:int_buffer table.lookup
+        this.fill(out 40)
+    }
+    fn chain:void () {
+        def a:int_buffer this.table.lookup
+        def b a
+        int_buffer_set b 3 30
+    }
+    ; `lookup` here is the local, `table` inside the lambda-free block a loop name
+    fn shadow:int () {
+        def sum:int 0
+        def out:int_buffer table.lookup
+        int_buffer_set out 0 11
+        if true {
+            def inner:int_buffer (int_buffer_alloc 1)
+            int_buffer_set inner 0 5
+            sum = (sum + (int_buffer_get inner 0))
+        }
+        return (sum + (int_buffer_get out 0))
+    }
+    ; written at the source while the local is read
+    fn sourceWritten:int () {
+        def out:int_buffer table.lookup
+        int_buffer_set table.lookup 1 21
+        return (int_buffer_get out 1)
+    }
+    ; two locals of different scopes with one name
+    fn twice:void () {
+        if true {
+            def o:[string] table.names
+            push o "a"
+        }
+        if true {
+            def o:[string] table.names
+            push o "b"
+        }
+    }
+    fn maps:void () {
+        def m:[string:int] table.counts
+        set m "x" 1
+        set m "y" ((unwrap (get m "x")) + 1)
+    }
+    fn untyped:void () {
+        def d table.data
+        buffer_set d 1 9
+        def r:double_buffer table.reals
+        double_buffer_set r 0 1.5
+    }
+    ; only read: may stay a copy
+    fn readOnly:int () {
+        def out:int_buffer table.lookup
+        return (int_buffer_get out 2)
+    }
+}
+class Main {
+    sfn m@(main):void () {
+        def h:Holder (new Holder())
+        h.nested()
+        def l:int_buffer h.table.lookup
+        print ("nested " + (int_buffer_get l 0) + (int_buffer_get l 1) + (int_buffer_get l 2) + (int_buffer_get l 3))
+        h.viaCall()
+        print ("call " + (int_buffer_get h.table.lookup 2))
+        h.chain()
+        print ("chain " + (int_buffer_get h.table.lookup 3))
+        print ("shadow " + (h.shadow()))
+        print ("source " + (h.sourceWritten()))
+        h.twice()
+        print ("twice " + (join h.table.names ","))
+        h.maps()
+        print ("maps " + (unwrap (get h.table.counts "y")))
+        h.untyped()
+        print ("untyped " + (buffer_get h.table.data 1) + " " + (double_buffer_get h.table.reals 0))
+        print ("read " + (h.readOnly()))
+    }
+}

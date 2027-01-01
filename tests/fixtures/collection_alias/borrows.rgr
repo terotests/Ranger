@@ -1,0 +1,80 @@
+; The write, its index and its value all read the object the buffer lives in.
+class Store {
+    def buf:int_buffer (int_buffer_alloc 8)
+    def other:int_buffer (int_buffer_alloc 8)
+    def list:[int]
+    def pos:int 0
+    fn next:int () {
+        pos = (pos + 1)
+        return pos
+    }
+    fn at:int (i:int) {
+        return (int_buffer_get buf i)
+    }
+}
+class User {
+    def s:Store (new Store())
+    def t:Store (new Store())
+    fn bump:int () {
+        s.pos = (s.pos + 1)
+        return s.pos
+    }
+    fn copyAll:void (from:int_buffer to:int_buffer n:int) {
+        def i:int 0
+        while (i < n) {
+            int_buffer_set to i ((int_buffer_get from i) + 1)
+            i = (i + 1)
+        }
+    }
+    fn own:void () {
+        def b:int_buffer s.buf
+        int_buffer_set b 2 (this.bump())
+        int_buffer_set b (s.next()) (s.at(2))
+        int_buffer_set b s.pos (int_buffer_length b)
+    }
+    fn two:void () {
+        def b:int_buffer s.buf
+        def o:int_buffer s.other
+        this.copyAll(b o 4)
+        int_buffer_set o 5 (int_buffer_get b 1)
+    }
+    fn lists:void () {
+        def l:[int] s.list
+        push l (this.bump())
+        push l (array_length l)
+        def k:int (last l)
+        push l k
+        for l v:int i {
+            set l i (v + 1)
+        }
+    }
+}
+class Main {
+    sfn show:void (label:string b:int_buffer) {
+        def out:string label
+        def i:int 0
+        while (i < 8) {
+            out = (out + " " + (int_buffer_get b i))
+            i = (i + 1)
+        }
+        print out
+    }
+    sfn m@(main):void () {
+        def u:User (new User())
+        u.own()
+        Main.show("buf" u.s.buf)
+        u.two()
+        Main.show("other" u.s.other)
+        u.lists()
+        def sum:string ""
+        for u.s.list v:int i {
+            sum = (sum + v + ";")
+        }
+        print ("list " + sum)
+        def st:Store u.s
+        def sb:int_buffer st.buf
+        int_buffer_set sb 6 (st.next())
+        int_buffer_set sb 0 (st.at(1))
+        Main.show("static" st.buf)
+    }
+}
