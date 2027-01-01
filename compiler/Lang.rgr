@@ -71,7 +71,6 @@ language {
     reserved_words {
         * {
             map FnMap
-            forEach forEachItem
             self _self
             func _func
         }
@@ -4617,8 +4616,20 @@ def r_double_to_string(v: Double): String = {
                 } 
         }
 
+        ; The remainder has the sign of the left side, like idiv: -7 % 2 is -1.
         %  _:int (left:int right:int) {
             templates {
+                ; Python's % follows the right side, Dart's is never negative
+                python ( "rg_irem(" (e 1) ", " (e 2) ")"
+                (polyfill "after_imports" "
+def rg_irem(a, b):
+    r = a % b
+    if r != 0 and (a < 0) != (b < 0):
+        r = r - b
+    return r
+")
+                )
+                dart ( "(" (e 1) ").remainder(" (e 2) ")" )
                 * ( (e 1) " % " (e 2) )
             }
         }

@@ -16,8 +16,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   out. rg_core (4 785 lines) checks in 1.2 s against 1.5 s for a full es6
   build, `compiler/Compiler.rgr` in 5.8 s against 7.2 s.
 
+### Changed
+
+- **C++: an object parameter is `const std::shared_ptr<T>&` also when the
+  callee stores it** or hands it on to one that does; only a parameter that
+  is assigned stays by value. A string `switch` case compares with a
+  `string_view` instead of building a `std::string` per case.
+- **Rust: a value made in the function is moved out by `return`.** A local,
+  a call result, `new` or a formatted string was cloned on the way out (a
+  whole `Vec` for a list), and `.clone().clone()` is written once. Together
+  with the C++ change a SQL engine runs 5-12 % faster.
+- **`ranger::native!`: `<target>_import: "…"` arms** name the packages or
+  headers an arm needs (`go_import: "os"`, `cpp_import: "<fstream>"`).
+
 ### Fixed
 
+- **Rust front-end: a write to a map, set or list inside a `Vec` lands
+  there** on C++, PHP and Swift; it went to a copy (ISSUES.md #108).
+- **Python, Dart: `%` of a negative number keeps the sign of the left side**,
+  as on the other targets.
+- **Rust: a method may be called `func`** (or another word the compiler
+  renames); calls and declaration now agree.
+- **Go: a local that only an unused local reads compiles** ("declared and
+  not used").
+- **Scala: `continue` in a `for` loop.**
 - **Rust, C++: a local that names a collection is no longer a copy of it.**
   Writes through `def out:int_buffer c.samples` were lost without a message
   (ISSUES.md #107). Where a copy is kept because the path changes meaning in

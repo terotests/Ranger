@@ -28,6 +28,7 @@
 import { describe, it, expect } from "vitest";
 import * as fs from "fs";
 import * as path from "path";
+import { cargoDepFlags } from "./helpers/cargo-deps";
 import { execSync, spawnSync } from "child_process";
 
 const ROOT = path.resolve(__dirname, "..");
@@ -88,7 +89,7 @@ function preludeFlags(file: string): string[] {
   ]);
   if (b.status !== 0) throw new Error(`cargo could not build the ranger crate:\n${b.stderr}`);
   const dbg = path.join(target, "debug");
-  preludeArgs = ["--extern", `ranger=${path.join(dbg, "libranger.rlib")}`, "-L", `dependency=${path.join(dbg, "deps")}`];
+  preludeArgs = ["--extern", `ranger=${path.join(dbg, "libranger.rlib")}`, ...cargoDepFlags(dbg)];
   return preludeArgs;
 }
 

@@ -141,6 +141,9 @@ class RangerAppParamDesc {
   ; soon as anything calls back into it. Interior mutability moves the write
   ; off `self`, so the method takes `&self` and the borrows nest.
   def rust_interior_cell:boolean false
+  ; The Rust writer declared this local as `let x: T`, an owned value and not
+  ; a reference, so returning it may move it.
+  def rust_owned_local:boolean false
   def rust_assigned_to_weak:boolean false  ; Parameter is assigned to @(weak) field
   def rust_needs_rc_wrap:boolean false      ; Parameter needs Rc<RefCell<T>> type in Rust
   def rust_assigned_to_field:boolean false  ; Parameter is assigned to a class field (requires owned)

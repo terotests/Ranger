@@ -105,7 +105,7 @@ extension RangerRustClassWriter {
         this.WalkNode(nVal ctx wr)
         wr.suppress_expr_parens = false
         ctx.unsetInExpr()
-        wr.out(".clone()" false)
+        this.rustOutClone(wr)
       }
       wr.out(")" false)
       return true
@@ -118,7 +118,7 @@ extension RangerRustClassWriter {
     this.WalkNode(nVal ctx wr)
     wr.suppress_expr_parens = false
     ctx.unsetInExpr()
-    wr.out(".clone()" false)
+    this.rustOutClone(wr)
     return true
   }
 

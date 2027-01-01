@@ -9,6 +9,7 @@
 import { describe, it, expect } from "vitest";
 import * as fs from "fs";
 import * as path from "path";
+import { cargoOutDirs } from "./helpers/cargo-deps";
 import { spawnSync } from "child_process";
 
 const ROOT = path.resolve(__dirname, "..");
@@ -50,7 +51,11 @@ describe("-rust-extern", () => {
     });
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toBe("a small 6\nb large 20\nplain\n*plain*\n2\n");
-    const app = spawnSync("sh", ["-c", `cat ${target}/debug/build/app-*/out/App.rs`], { encoding: "utf8" }).stdout;
+    const app = cargoOutDirs(path.join(target, "debug"))
+      .map((d) => path.join(d, "App.rs"))
+      .filter((f) => fs.existsSync(f))
+      .map((f) => fs.readFileSync(f, "utf8"))
+      .join("");
     expect(app).toContain("use ::base::*;");
     expect(app).not.toMatch(/struct Item\b/);
     expect(app).not.toMatch(/enum Kind\b/);

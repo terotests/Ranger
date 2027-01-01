@@ -1,0 +1,88 @@
+; An evaluator that hands its scope down: nothing is copied on the way in, and
+; a value made in the function is not copied on the way out.
+class Env {
+  def outer@(optional):Env
+  def name:string ""
+  def value:int 0
+}
+class Item {
+  def name:string ""
+  def tags:[string]
+}
+class Ev {
+  def last@(optional):Env
+  fn push_scope:Env (outer:Env name:string value:int) {
+    def e (new Env ())
+    e.outer = outer
+    e.name = name
+    e.value = value
+    return e
+  }
+  fn eval:int (depth:int env:Env) {
+    if (depth == 0) {
+      last = env
+      return env.value
+    }
+    def inner (this.push_scope(env ("s" + depth) (env.value + depth)))
+    return (this.eval((depth - 1) inner))
+  }
+  sfn names:[string] (n:int) {
+    def out:[string]
+    def i:int 0
+    while (i < n) {
+      push out ("n" + i)
+      i = (i + 1)
+    }
+    return out
+  }
+  sfn item:Item (name:string) {
+    def it (new Item ())
+    it.name = name
+    it.tags = (Ev.names(2))
+    return it
+  }
+  sfn same:Item (it:Item) {
+    return it
+  }
+  sfn label:string (it:Item) {
+    return ((it.name + ":") + (array_length it.tags))
+  }
+  sfn code:int (word:string) {
+    switch word {
+      case "a_rather_long_keyword_one" { return 1 }
+      case "a_rather_long_keyword_two" { return 2 }
+      case "kes\u00e4" { return 3 }
+      default { return 0 }
+    }
+    return 9
+  }
+  sfn picked:string (names:[string]) {
+    def best:string ""
+    def pick (fn:void (s:string) {
+      if ((strlen s) > (strlen best)) {
+        best = s
+      }
+    })
+    for names n:string i {
+      pick(n)
+    }
+    return best
+  }
+}
+class Main {
+  sfn main:void () {
+    def ev (new Ev ())
+    def root (new Env ())
+    root.value = 10
+    print (to_string (ev.eval(4 root)))
+    def l (unwrap ev.last)
+    print (l.name + (unwrap l.outer).name)
+    def a (Ev.item("one"))
+    def b (Ev.same(a))
+    b.name = "two"
+    push b.tags "more"
+    print ((Ev.label(a)) + (" " + (Ev.label(b))))
+    print (to_string ((Ev.code("a_rather_long_keyword_two")) + (Ev.code("no"))))
+    print (Ev.picked((Ev.names(11))))
+  }
+}

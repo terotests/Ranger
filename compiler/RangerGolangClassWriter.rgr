@@ -1387,6 +1387,27 @@ class RangerGolangClassWriter {
     wr.out(")" false)
   }
 
+  ; `_ = name` for each local that is read in node and nowhere else.
+  fn goDiscardReads:void (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
+    if (((array_length node.children) == 0) && ((array_length node.ns) == 1) && node.hasParamDesc) {
+      def p:RangerAppParamDesc (unwrap node.paramDesc)
+      if ((p.read_cnt <= 1) && (p.is_class_variable == false) && ((ctx.isDefinedClass(node.vref)) == false)) {
+        wr.out(("_ = " + p.compiledName) true)
+      }
+    }
+    ; `v.name`: the read is of `v`
+    if (((array_length node.ns) > 1) && ((array_length node.nsp) > 0)) {
+      def rootP:RangerAppParamDesc (itemAt node.nsp 0)
+      def rootName:string (itemAt node.ns 0)
+      if ((rootName != "this") && (rootP.is_class_variable == false) && (ctx.isVarDefined(rootName)) && ((ctx.isDefinedClass(rootName)) == false)) {
+        wr.out(("_ = " + rootP.compiledName) true)
+      }
+    }
+    for node.children ch:CodeNode i {
+      this.goDiscardReads(ch ctx wr)
+    }
+  }
+
   fn writeVarDef:void  (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
     if node.hasParamDesc {
       def nn:CodeNode (itemAt node.children 1)
@@ -1423,6 +1444,11 @@ class RangerGolangClassWriter {
         if b_can_skip {
           wr.out((("/* unused:  " + p.compiledName) + "*/") true)
           b_not_used = true
+          ; the value is not written, and it may have been the only use of
+          ; another local, which Go then refuses
+          if ((array_length node.children) > 2) {
+            this.goDiscardReads((node.getThird()) ctx wr)
+          }
           return
         }
       }

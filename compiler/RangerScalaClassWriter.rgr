@@ -576,6 +576,21 @@ Import "ForLoopAnalysis.rgr"
     wr.indent(1)
   }
 
+  ; The body of a for loop. `continue` leaves a `breakable` around one round,
+  ; as the template of `while` in Lang.rgr does.
+  fn writeForBody:void (body:CodeNode hasContinue:boolean ctx:RangerAppWriterContext wr:CodeWriter) {
+    if (hasContinue == false) {
+      this.WalkNode(body ctx wr)
+      return
+    }
+    wr.out("val __continue__ = new Breaks" true)
+    wr.out("__continue__.breakable {" true)
+    wr.indent(1)
+    this.WalkNode(body ctx wr)
+    wr.indent(-1)
+    wr.out("}" true)
+  }
+
   fn CustomOperator:void (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
 
     def fc:CodeNode (node.getFirst())
@@ -599,8 +614,7 @@ Import "ForLoopAnalysis.rgr"
           }
         })
         if( continue_cnt > 0 ) {
-          ctx.addError(node "oops, sorry. Currently Scala output can not handle for-loops with continue :/")
-          return
+          wr.addImport("scala.util.control._")
         }
         if( break_cnt > 0  ) {
           wr.addImport("scala.util.control._")
@@ -620,7 +634,7 @@ Import "ForLoopAnalysis.rgr"
           this.WalkNode( listNode ctx wr )
           wr.out(' ) {' true)
           wr.indent(1)
-          this.WalkNode( bodyNode ctx wr )
+          this.writeForBody(bodyNode (continue_cnt > 0) ctx wr)
           wr.indent(-1)
           wr.out("}" true)
           if( break_cnt > 0  ) {
@@ -648,7 +662,7 @@ Import "ForLoopAnalysis.rgr"
         this.WalkNode( indexNode ctx wr )
         wr.out(')' true)
         
-        this.WalkNode( bodyNode ctx wr )
+        this.writeForBody(bodyNode (continue_cnt > 0) ctx wr)
         wr.indent(-1)
         wr.out("}" true)
 

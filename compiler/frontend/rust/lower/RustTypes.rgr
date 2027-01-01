@@ -399,6 +399,9 @@ class RsExpr {
   def ty:RsType (new RsType("unknown"))
   ; a plain name or a field path, safe to repeat and to assign to
   def simple:boolean false
+  ; `v[i]`: what stores a new value there, up to the value ("set_at v i "),
+  ; else "" (RustLower.bindTemp)
+  def store:string ""
 
   sfn of:RsExpr (c:string t:RsType) {
     def e:RsExpr (new RsExpr())

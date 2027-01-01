@@ -1,0 +1,54 @@
+; Method names that are words of Rust, `%` of negative numbers, `continue` in
+; a for loop, and a loop variable only an unused local reads.
+class V {
+  def s:string ""
+}
+class A {
+  def n:int 0
+  def list:[V]
+  sfn loop:int (a:int) { return (a + 1) }
+  sfn func:int (a:int) { return (a + 2) }
+  fn match:int (a:int) { return (a + 3) }
+  fn self:int (a:int) {
+    n = (n + a)
+    return n
+  }
+  fn add:void (s:string) {
+    def v (new V ())
+    v.s = s
+    push list v
+  }
+  fn walk:int () {
+    def seen:int 0
+    for list v:V i {
+      def unused:string v.s
+      seen = (seen + 1)
+    }
+    for list w:V k {
+      if (k == 1) { continue _ }
+      print w.s
+    }
+    return seen
+  }
+}
+class B {
+  Extends (A)
+  fn twice:int (a:int) { return ((this.match(a)) + (this.self(a))) }
+}
+class Main {
+  sfn main:void () {
+    def b (new B ())
+    print (to_string (A.loop(1)))
+    print (to_string (A.func(1)))
+    print (to_string (b.twice(1)))
+    b.add("x")
+    b.add("y")
+    b.add("z")
+    print (to_string (b.walk()))
+    def x:int (0 - 7)
+    print (to_string (x % 2))
+    print (to_string (x % (0 - 4)))
+    print (to_string (7 % (0 - 4)))
+    print (to_string (idiv x 2))
+  }
+}

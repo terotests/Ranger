@@ -1402,6 +1402,25 @@ class CodeWriter {
         }
     }
 
+    ; Does what is written on this line so far end with `tail`?
+    fn endsWithText:boolean (tail:string) {
+        def n:int (strlen currentLine)
+        def tn:int (strlen tail)
+        if (n < tn) {
+            return false
+        }
+        return ((substring currentLine (n - tn) n) == tail)
+    }
+
+    ; The text written on this line since `mark` (see lineMark).
+    fn textFrom:string (mark@(units):int) {
+        def n:int (strlen currentLine)
+        if (n < mark) {
+            return ""
+        }
+        return (substring currentLine mark n)
+    }
+
     fn out:void (str:string newLine:boolean) {
         def lines:[string] (strsplit str "\n")
         def rowCnt:int (array_length lines)

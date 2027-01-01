@@ -7297,8 +7297,26 @@ class RustLower {
       out.line(((("def " + (this.declText((name + "@(place)") t))) + " ") + v.code))
       return name
     }
+    if (((t.kind == "map") || (t.kind == "set") || (t.kind == "vec")) && (v.store != "") && (false == (this.isBytes(t)))) {
+      ; a collection that is an element of a Vec (`self.idx[c].insert(k, v)`):
+      ; the element itself where the target can bind it (@(place)). Where a
+      ; collection is a value, mapStored puts the changed copy back
+      out.line(((("def " + (this.declText((name + "@(place)") t))) + " ") + v.code))
+      set tempStore name v.store
+      return name
+    }
     out.line(((("def " + (this.declText(name t))) + " ") + v.code))
     return name
+  }
+
+  def tempStore:[string:string]
+
+  ; After a line that changed the map `m`: a map read out of a Vec is a copy
+  ; on targets whose maps are values (PHP, Swift), so it goes back.
+  fn mapStored:void (m:string) {
+    if (has tempStore m) {
+      out.line(((unwrap (get tempStore m)) + m))
+    }
   }
 
   ; A temporary to receive the value of a branchy expression.
@@ -9221,6 +9239,7 @@ class RustLower {
         def m:string (substring lastEntry.code 0 bar)
         def k:string (substring lastEntry.code (bar + 1) (strlen lastEntry.code))
         out.line((this.mapSetLine(m lastEntry.ty k (this.lastVecName))))
+        this.mapStored(m)
       }
       return
     }
@@ -9236,6 +9255,7 @@ class RustLower {
           def slot:RsLocal (unwrap sl)
           if (slot.slotMap != "") {
             out.line((this.mapSetLine(slot.slotMap slot.slotTy slot.slotKey slot.rname)))
+            this.mapStored(slot.slotMap)
           }
           if (slot.backTo != "") {
             out.line(((slot.backTo + " = ") + slot.rname))
@@ -10262,6 +10282,7 @@ class RustLower {
         init = (this.newValueCode(vt at))
       }
       out.line((this.mapSetLine(m rv.ty k init)))
+      this.mapStored(m)
       out.dedent()
       out.line("}")
       return (RsExpr.of((((("(unwrap (get " + (this.mapR(m rv.ty))) + " ") + k) + "))") vt))
@@ -10307,10 +10328,12 @@ class RustLower {
         def was:string (this.tmp("had"))
         out.line((((("def " + was) + ":boolean (has ") + (this.mapR(m t))) + " ") + (kn2 + ")"))
         out.line(((("set " + m) + " ") + (kn2 + " true")))
+        this.mapStored(m)
         return (RsExpr.of((("(! " + was) + ")") (RsType.mk("bool"))))
       }
       def vv:RsExpr (this.lowerExprCopy((itemAt args 1) vt))
       out.line((this.mapSetLine(m t kv.code vv.code)))
+      this.mapStored(m)
       return (this.unit())
     }
     if ((name == "contains_key") || (name == "contains")) {
@@ -10333,6 +10356,7 @@ class RustLower {
       } {
         out.line(((("rs_map_remove " + m) + " ") + k4.code))
       }
+      this.mapStored(m)
       return (this.unit())
     }
     if (name == "len") {
@@ -10476,7 +10500,9 @@ class RustLower {
       }
       def v:string (this.bindTemp(rv t "vec"))
       def iv:RsExpr (this.lowerExpr(ixN (RsType.mk("int"))))
-      return (RsExpr.of((((("(itemAt " + v) + " ") + iv.code) + ")") (t.arg(0))))
+      def el:RsExpr (RsExpr.of((((("(itemAt " + v) + " ") + iv.code) + ")") (t.arg(0))))
+      el.store = (((("set_at " + v) + " ") + iv.code) + " ")
+      return el
     }
     if (t.kind == "map") {
       def m:string (this.bindTemp(rv t "map"))
@@ -10519,6 +10545,7 @@ class RustLower {
         newV = (this.arith(bop2 sv rhsV sv.ty))
       }
       out.line((this.mapSetLine(m ev.ty k newV)))
+      this.mapStored(m)
       return
     }
     ; compound: read, combine, write back
@@ -10632,6 +10659,7 @@ class RustLower {
         def m:string (this.bindTemp(cv cv.ty "map"))
         def kv:RsExpr (this.lowerExpr((lhs.kid(1)) (cv.ty.arg(0))))
         out.line((this.mapSetLine(m cv.ty kv.code v.code)))
+        this.mapStored(m)
         return
       }
       def vec:string (this.bindTemp(cv cv.ty "vec"))
@@ -11833,6 +11861,7 @@ class RustLower {
     def code:string ""
     def found:boolean false
     def polyfill:string ""
+    def imports:string ""
     def listed:[string]
     for arms.kids arm:RustNode ai {
       def an:string (RustLower.targetAlias(arm.name))
@@ -11847,9 +11876,24 @@ class RustLower {
         polyfill = pex.value
         continue
       }
+      ; `go_import: "os"`: the packages or headers the arm's code needs,
+      ; separated by spaces
+      if ((an == (want + "_import")) && (arm.kind == "native_arm")) {
+        def iex:RustNode (arm.kid(0))
+        if ((iex.kind != "lit") || (false == (iex.hasMod("str")))) {
+          this.err(arm (("the `" + arm.name) + "` arm of native! must be a string literal"))
+          return (this.unit())
+        }
+        imports = iex.value
+        continue
+      }
       push listed an
       if ((an == want) && (arm.kind == "native_arm")) {
         def ex:RustNode (arm.kid(0))
+        if ((want == "rust") && ((ex.kind != "lit") || (false == (ex.hasMod("str"))))) {
+          ; an expression for rustc: lowered below like the rest of the module
+          continue
+        }
         if ((ex.kind != "lit") || (false == (ex.hasMod("str")))) {
           this.err(arm (("the `" + arm.name) + "` arm of native! must be a string literal of target code"))
           return (this.unit())
@@ -11938,6 +11982,11 @@ class RustLower {
     def tpl:[string]
     if (polyfill != "") {
       push tpl (("(create_polyfill " + (this.rangerString(polyfill))) + ")")
+    }
+    for (strsplit imports " ") one:string oi {
+      if ((trim one) != "") {
+        push tpl (("(imp " + (this.rangerString((trim one)))) + ")")
+      }
     }
     def pk:int 0
     while (pk < (array_length pieces)) {

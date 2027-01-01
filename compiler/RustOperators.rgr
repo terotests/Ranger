@@ -779,7 +779,7 @@ extension RangerRustClassWriter {
             wr.out(".to_string()" false)
           } {
             if (this.rustArgIsNameRead(bosReal)) {
-              wr.out(".clone()" false)
+              this.rustOutClone(wr)
             }
           }
           wr.out(";" true)
@@ -1146,7 +1146,7 @@ extension RangerRustClassWriter {
         if (this.rustCellIsCopy(cellLP)) {
         } {
           if ((this.rustCellIsString(cellLP)) == false) {
-            wr.out(".clone()" false)
+            this.rustOutClone(wr)
           }
         }
         wr.out("; " false)
@@ -1793,7 +1793,7 @@ extension RangerRustClassWriter {
             if rhs_str_ref {
               wr.out(".to_string()" false)
             } {
-              wr.out(".clone()" false)
+              this.rustOutClone(wr)
             }
           }
           if preevalRcWrap {
@@ -1901,7 +1901,8 @@ extension RangerRustClassWriter {
           if is_optional {
             wr.out(" = " false)
             this.WalkNode(right ctx wr)
-            wr.out(".clone();" true)
+            this.rustOutClone(wr)
+            wr.out(";" true)
           } {
             wr.out(" = " false)
             this.WalkNode(right ctx wr)
@@ -1947,14 +1948,14 @@ extension RangerRustClassWriter {
             wr.out(" = Some(Rc::downgrade(&Rc::new(RefCell::new(" false)
             this.WalkNode(right ctx wr)
             if should_clone_rhs {
-              wr.out(".clone()" false)
+              this.rustOutClone(wr)
             }
             wr.out("))));" true)
           } {
             wr.out(" = Rc::downgrade(&Rc::new(RefCell::new(" false)
             this.WalkNode(right ctx wr)
             if should_clone_rhs {
-              wr.out(".clone()" false)
+              this.rustOutClone(wr)
             }
             wr.out(")));" true)
           }
@@ -1986,7 +1987,8 @@ extension RangerRustClassWriter {
           if ((strlen optCoerce) > 0) {
             wr.out(((".clone().map(|__u| __u as Rc<RefCell<dyn " + optCoerce) + "Trait>>);") true)
           } {
-            wr.out(".clone();" true)
+            this.rustOutClone(wr)
+            wr.out(";" true)
           }
         } {
           if is_self_ref {
@@ -2023,7 +2025,8 @@ extension RangerRustClassWriter {
                 if (this.rustExprIsOptional(right ctx)) {
                   wr.out(" = " false)
                   this.WalkNode(right ctx wr)
-                  wr.out(".clone();" true)
+                  this.rustOutClone(wr)
+                  wr.out(";" true)
                 } {
                   wr.out(" = Some(" false)
                   this.WalkNode(right ctx wr)
@@ -2053,7 +2056,7 @@ extension RangerRustClassWriter {
                   }
                   this.WalkNode(right ctx wr)
                   if should_clone_rhs {
-                    wr.out(".clone()" false)
+                    this.rustOutClone(wr)
                   }
                   if ftReentrant {
                     wr.out("))" false)
@@ -2088,7 +2091,7 @@ extension RangerRustClassWriter {
                 wr.out(" = Some(RefCell::new(" false)
                 this.WalkNode(right ctx wr)
                 if should_clone_rhs {
-                  wr.out(".clone()" false)
+                  this.rustOutClone(wr)
                 }
                 wr.out("));" true)
               } {
@@ -2123,7 +2126,7 @@ extension RangerRustClassWriter {
                   if rhs_str_ref {
                     wr.out(".to_string()" false)
                   } {
-                    wr.out(".clone()" false)
+                    this.rustOutClone(wr)
                   }
                 }
                 if optAssignRcWrap {
@@ -2183,12 +2186,12 @@ extension RangerRustClassWriter {
           if rhs_is_already_boxed_trait {
             ; RHS is already Rc<RefCell<dyn Trait>>, clone for shared ownership
             this.WalkNode(right ctx wr)
-            wr.out(".clone()" false)
+            this.rustOutClone(wr)
           } {
             wr.out("Rc::new(RefCell::new(" false)
             this.WalkNode(right ctx wr)
             if should_clone_rhs {
-              wr.out(".clone()" false)
+              this.rustOutClone(wr)
             }
             wr.out("))" false)
           }
@@ -2205,7 +2208,7 @@ extension RangerRustClassWriter {
               if rhs_str_ref {
                 wr.out(".to_string()" false)
               } {
-                wr.out(".clone()" false)
+                this.rustOutClone(wr)
               }
             }
             if plainAssignRcWrap {
@@ -2379,7 +2382,7 @@ extension RangerRustClassWriter {
                       if (this.rustStrRefRead(nVal)) {
                         wr.out(".to_string()" false)
                       } {
-                        wr.out(".clone()" false)
+                        this.rustOutClone(wr)
                       }
                     }
                   }
@@ -2389,7 +2392,9 @@ extension RangerRustClassWriter {
               ; Add clone for return value if needed
               def tn:string retVal.eval_type_name
               if ((tn == "string") || (retVal.eval_type == RangerNodeType.Object)) {
-                wr.out(".clone()" false)
+                if ((this.rustReturnIsOwned(retVal "" ctx wr)) == false) {
+                  this.rustOutClone(wr)
+                }
               }
               wr.out(";" true)
               return
@@ -2476,6 +2481,7 @@ extension RangerRustClassWriter {
         if retNeedsRcWrap {
           wr.out("Rc::new(RefCell::new(" false)
         }
+        def retMark:int (wr.lineMark())
         ctx.setInExpr()
         this.WalkNode(retVal ctx wr)
         ctx.unsetInExpr()
@@ -2513,6 +2519,11 @@ extension RangerRustClassWriter {
             }
           }
         }
+        if needs_ret_clone {
+          if (this.rustReturnIsOwned(retVal (wr.textFrom(retMark)) ctx wr)) {
+            needs_ret_clone = false
+          }
+        }
         ; a borrowed slice parameter returned as owned: `.clone()` of
         ; `&[T]` is still `&[T]` — the owned Vec takes `.to_vec()`
         def ret_to_vec:boolean false
@@ -2544,7 +2555,7 @@ extension RangerRustClassWriter {
             if (this.rustStrRefRead(retVal)) {
               wr.out(".to_string()" false)
             } {
-              wr.out(".clone()" false)
+              this.rustOutClone(wr)
             }
           }
         }
@@ -2770,7 +2781,8 @@ extension RangerRustClassWriter {
             ctx.setInExpr()
             this.WalkNode(pushVal ctx wr)
             ctx.unsetInExpr()
-            wr.out(".clone();" true)
+            this.rustOutClone(wr)
+            wr.out(";" true)
             right.rust_use_tmpvar = pushValTmp
           }
         }
@@ -2837,14 +2849,14 @@ extension RangerRustClassWriter {
         }
         if (push_rc_state == 1) {
           this.rustWalkOperand(right ctx wr)
-          wr.out(".clone()" false)
+          this.rustOutClone(wr)
         }
         if (push_rc_state == 2) {
           this.rustWalkOperand(right ctx wr)
           ; …unless it is only a REFERENCE to a handle — the element the Vec
           ; keeps has to be an owned Rc
           if (this.rustValueIsBorrowedHandle(right ctx)) {
-            wr.out(".clone()" false)
+            this.rustOutClone(wr)
           }
         }
         ctx.unsetInExpr()
@@ -2880,7 +2892,7 @@ extension RangerRustClassWriter {
           if (this.rustSliceRefRead(right)) {
             wr.out(".to_vec()" false)
           } {
-            wr.out(".clone()" false)
+            this.rustOutClone(wr)
           }
         }
       } {
@@ -2896,7 +2908,7 @@ extension RangerRustClassWriter {
                   if (this.rustSliceRefRead(right)) {
                     wr.out(".to_vec()" false)
                   } {
-                    wr.out(".clone()" false)
+                    this.rustOutClone(wr)
                   }
                 }
               }
@@ -3456,7 +3468,8 @@ extension RangerRustClassWriter {
       if hoistColl {
         wr.out(("let " + itName + " = ") false)
         this.rustWriteOperand(coll ctx wr)
-        wr.out(".clone();" true)
+        this.rustOutClone(wr)
+        wr.out(";" true)
       }
       wr.out("for " false)
       if needsMut {
@@ -3554,7 +3567,7 @@ extension RangerRustClassWriter {
     this.rustWriteOperand(idx ctx wr)
     wr.out(" as usize]" false)
     if (itemIsCopy == false) {
-      wr.out(".clone()" false)
+      this.rustOutClone(wr)
     }
     wr.out(";" true)
     def sCtx:RangerAppWriterContext (ctx.fork())

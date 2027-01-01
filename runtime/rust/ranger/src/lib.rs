@@ -44,7 +44,9 @@ macro_rules! import_rgr {
 /// rustc it is the `rust` arm; Ranger writes the arm of the target it
 /// compiles for, with `{x}` standing for the local `x` (stage R7). An arm
 /// `<target>_polyfill: "…"` (e.g. `cpp_polyfill`) is code Ranger writes once
-/// at file level for that target, for the arm to call.
+/// at file level for that target, for the arm to call. An arm
+/// `<target>_import: "…"` names the packages or headers the code needs,
+/// separated by spaces: `go_import: "os"`, `cpp_import: "<fstream>"`.
 #[macro_export]
 macro_rules! native {
     (rust: $e:expr $(, $($rest:tt)*)?) => {
