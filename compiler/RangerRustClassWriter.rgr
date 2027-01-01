@@ -1,6 +1,7 @@
 ; SPDX-License-Identifier: MIT
 
 Import "EnumAnalysis.rgr"
+Import "./alias/FieldReach.rgr"
 
 ; Helper class to hold a list of method names (for call graph)
 class MethodCallList {
@@ -52,6 +53,12 @@ class RangerRustClassWriter {
   ; what lets `def root (this.getRoot())` followed by a write through `root`
   ; run when the root IS this object.
   def rust_receiverless_method:boolean false
+
+  ; which fields a call can touch on its own, collected on first use
+  def rust_field_reach@(optional):FieldReach
+
+  ; inside the right side of `&&` / `||`, which may not run at all
+  def rust_hoist_guarded:boolean false
   ; Set while the trait declaration and the trait impls of a RE-ENTRANT trait
   ; family are being written. There `Self` is `Rc<RefCell<C>>`, so `&self` IS
   ; the handle the inherent method wants as `__self_rc`: the signature must
@@ -3478,6 +3485,10 @@ class RangerRustClassWriter {
                 }
               }
               if ((v_type == RangerNodeType.Object) || (v_type == RangerNodeType.Array) || (v_type == RangerNodeType.Buffer) || (v_type == RangerNodeType.IntBuffer)) {
+                should_clone_vardef = true
+              }
+              ; …a map and a double buffer are as little Copy as an array is
+              if ((v_type == RangerNodeType.Hash) || (v_type == RangerNodeType.DoubleBuffer)) {
                 should_clone_vardef = true
               }
             }

@@ -574,6 +574,37 @@ extension RangerRustClassWriter {
     return false
   }
 
+  ; does this dotted name start at the handle, with or without `this`?
+  fn rustExprMentionsHandle:boolean (node:CodeNode name:string) {
+    if ((array_length node.ns) == 0) {
+      return false
+    }
+    def mhFirst:string (itemAt node.ns 0)
+    if (mhFirst == name) {
+      return true
+    }
+    if ((mhFirst == "this") && ((array_length node.ns) > 1)) {
+      return ((itemAt node.ns 1) == name)
+    }
+    return false
+  }
+
+  ; a method call anywhere in the expression, closures left out
+  fn rustContainsCall:boolean (node:CodeNode) {
+    if (this.rustNodeIsLambda(node)) {
+      return false
+    }
+    if (node.hasFnCall || node.has_call) {
+      return true
+    }
+    for node.children ch:CodeNode i {
+      if (this.rustContainsCall(ch)) {
+        return true
+      }
+    }
+    return false
+  }
+
   fn rustArgIsOutParam:boolean (node:CodeNode idx:int) {
     if (null? node.fnDesc) {
       return false
@@ -631,6 +662,11 @@ extension RangerRustClassWriter {
     if (bosLen >= 2) {
       if ((itemAt bosTarget.ns 0) != "this") {
         bosHandle = (itemAt bosTarget.ns 0)
+      } {
+        ; `this.s.buf` goes through the handle in `s` as `s.buf` does
+        if (bosLen >= 3) {
+          bosHandle = (itemAt bosTarget.ns 1)
+        }
       }
     }
     if ((bosOwn == false) && ((strlen bosHandle) == 0)) {
@@ -704,6 +740,24 @@ extension RangerRustClassWriter {
                 }
               }
             }
+          }
+        }
+        ; …a bare field read through that handle, `int_buffer_set s.buf s.pos
+        ; v`: the index read would borrow the cell the write holds. A
+        ; collection stays in place, as above.
+        if ((bosHoist == false) && ((strlen bosHandle) > 0)) {
+          if (((array_length bosReal.children) == 0) && ((array_length bosReal.ns) >= 2)) {
+            if (this.rustExprMentionsHandle(bosReal bosHandle)) {
+              if bosReal.hasParamDesc {
+                if (this.rustFieldIsCopyScalar((unwrap bosReal.paramDesc) ctx)) {
+                  bosHoist = true
+                }
+              }
+            }
+          }
+          ; …and a call, which may reach the same object by another name
+          if (this.rustContainsCall(bosReal)) {
+            bosHoist = true
           }
         }
         if bosHoist {

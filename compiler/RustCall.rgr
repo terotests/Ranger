@@ -1114,6 +1114,24 @@ extension RangerRustClassWriter {
               push tempWriteback ""
               continue
             }
+            ; a buffer or an array the callee cannot reach by another path is
+            ; moved out for the call and put back below; a copy of it per
+            ; call is the whole buffer each time
+            if (needsMutDecl && (this.rustArgCanBeTaken(node argIdx ctx))) {
+              wr.out("std::mem::take(&mut " false)
+              def tkCell@(optional):RangerAppParamDesc (this.rustCellFieldDesc(argNode))
+              if (!null? tkCell) {
+                wr.out("*" false)
+              }
+              ctx.setInExpr()
+              ctx.setInLhs()
+              this.WalkNode(argNode ctx wr)
+              ctx.unsetInLhs()
+              ctx.unsetInExpr()
+              wr.out(");" true)
+              push tempWriteback tmpName
+              continue
+            }
             ctx.setInExpr()
             this.WalkNode(argNode ctx wr)
             ctx.unsetInExpr()
@@ -1392,6 +1410,14 @@ extension RangerRustClassWriter {
         for tempWriteback wbName:string wbi {
           if ((strlen wbName) > 0) {
             def wbArg:CodeNode (itemAt givenArgs.children wbi)
+            ; a field kept in its own cell reads as `o.f.borrow_mut()`, and
+            ; the copy goes into what that guards, not into the guard (E0070)
+            def wbCell@(optional):RangerAppParamDesc (this.rustCellFieldDesc(wbArg))
+            if (!null? wbCell) {
+              if (this.rustCellIsCollection((unwrap wbCell))) {
+                wr.out("*" false)
+              }
+            }
             ctx.setInExpr()
             ctx.setInLhs()
             this.WalkNode(wbArg ctx wr)
@@ -2651,8 +2677,13 @@ extension RangerRustClassWriter {
         }
       }
       ; a self call has no receiver of its own to hoist, and its arguments
-      ; are now all accounted for
+      ; are now all accounted for — but for an EXPRESSION that reads through
+      ; a handle the call also hands over: `this.decodeBlock(c ((x * c.h) +
+      ; 1))` held a Ref on `c` while the callee wrote to it.
       if (this.isSelfMethodCall(real)) {
+        if (rust_hoist_guarded == false) {
+          this.rustHoistReadsThroughArgs(real ctx wr)
+        }
         return
       }
     }
@@ -2750,7 +2781,12 @@ extension RangerRustClassWriter {
         }
       }
     }
+    def wasGuarded:boolean rust_hoist_guarded
+    def shortCircuit:boolean ((real.isFirstVref("&&")) || (real.isFirstVref("||")))
     for real.children ch:CodeNode chI {
+      if (shortCircuit && (chI > 1)) {
+        rust_hoist_guarded = true
+      }
       ; …but never INTO a closure: its body runs where the closure is called,
       ; and a `let` lifted out of one lands where the closure's parameters do
       ; not exist
@@ -2758,6 +2794,87 @@ extension RangerRustClassWriter {
         this.rustExtractSelfCallConflicts(ch ctx wr)
       }
     }
+    rust_hoist_guarded = wasGuarded
+  }
+
+  fn rustHoistReadsThroughArgs:void (real:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
+    def args:CodeNode (real.getSecond())
+    for args.children handle:CodeNode hi {
+      def h:CodeNode (this.rustUnwrapParens(handle))
+      if (((h.expression == false) && ((array_length h.ns) == 1)) && (h.vref != "this")) {
+        for args.children arg:CodeNode ai {
+          def a:CodeNode (this.rustUnwrapParens(arg))
+          def skip:boolean (this.rustNodeIsLambda(a))
+          if (((ai == hi) || ((array_length a.children) == 0)) || ((strlen arg.rust_use_tmpvar) > 0)) {
+            skip = true
+          }
+          if (this.rustArgIsOutParam(real ai)) {
+            skip = true
+          }
+          if (skip == false) {
+            if (this.rustExprReadsThrough(a h.vref)) {
+              def tmp:string (ctx.rustGetTempVar())
+              wr.out((("let " + tmp) + " = ") false)
+              ctx.setInExpr()
+              this.WalkNode(a ctx wr)
+              ctx.unsetInExpr()
+              wr.out(";" true)
+              arg.rust_use_tmpvar = tmp
+            }
+          }
+        }
+      }
+    }
+  }
+
+  ; May this `&mut` argument be moved out of its field for the call? Only a
+  ; plain path to a buffer or an array field, which no other argument and
+  ; nothing the callee runs names.
+  fn rustArgCanBeTaken:boolean (node:CodeNode idx:int ctx:RangerAppWriterContext) {
+    def args:CodeNode (node.getSecond())
+    def arg:CodeNode (itemAt args.children idx)
+    if arg.expression {
+      return false
+    }
+    if (arg.hasParamDesc == false) {
+      return false
+    }
+    def p:RangerAppParamDesc (unwrap arg.paramDesc)
+    if ((p.is_class_variable == false) || p.is_optional) {
+      return false
+    }
+    def nnO@(optional):CodeNode p.nameNode
+    if (null? nnO) {
+      return false
+    }
+    def nn:CodeNode (unwrap nnO)
+    def plainVec:boolean (((strlen nn.array_type) > 0) && ((strlen nn.key_type) == 0))
+    if (((nn.type_name == "buffer") || (nn.type_name == "int_buffer")) || (nn.type_name == "double_buffer")) {
+      plainVec = true
+    }
+    if (plainVec == false) {
+      return false
+    }
+    def reach:FieldReach (new FieldReach())
+    if (null? rust_field_reach) {
+      reach.collect(ctx)
+      rust_field_reach = reach
+    } {
+      reach = (unwrap rust_field_reach)
+    }
+    def visited:[string]
+    for args.children other:CodeNode oi {
+      if (oi != idx) {
+        if (reach.nodeTouches(other p.name visited)) {
+          return false
+        }
+      }
+    }
+    def fc:CodeNode (node.getFirst())
+    if ((array_length fc.ns) == 0) {
+      return false
+    }
+    return ((reach.reaches((itemAt fc.ns ((array_length fc.ns) - 1)) p.name)) == false)
   }
 
   fn rustTailBorrowsLocal:boolean (node:CodeNode) {

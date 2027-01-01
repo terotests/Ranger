@@ -1,0 +1,55 @@
+; Calls that hand over an object and read through it in the same argument
+; list, and a field buffer the callee writes while it can also see the field.
+class Comp {
+    def samples:int_buffer (int_buffer_alloc 8)
+    def w:int 2
+    def hits:int 0
+}
+class Dec {
+    def comps:[Comp]
+    fn block:boolean (c:Comp x:int y:int) {
+        c.hits = (c.hits + 1)
+        int_buffer_set c.samples ((y * c.w) + x) c.hits
+        return (c.hits < 4)
+    }
+    fn plain:void (out@(mutates):int_buffer v:int) {
+        int_buffer_set out 7 v
+        this.tick()
+    }
+    fn tick:void () {
+        this.count = (this.count + 1)
+    }
+    def count:int 0
+    ; the callee reads the same field by another path
+    fn seen:void (out@(mutates):int_buffer at:int) {
+        def first:Comp (itemAt comps 0)
+        int_buffer_set out at ((int_buffer_get first.samples 0) + 10)
+    }
+    fn run:void (c:Comp) {
+        def i:int 0
+        while (i < 2) {
+            if (false == (this.block(c ((i * c.w) - i) (c.w - 1)))) {
+                return
+            }
+            i = (i + 1)
+        }
+        this.plain(c.samples 70)
+        this.seen(c.samples 6)
+    }
+}
+class Main {
+    sfn m@(main):void () {
+        def d:Dec (new Dec())
+        def c:Comp (new Comp())
+        push d.comps c
+        int_buffer_set c.samples 0 5
+        d.run(c)
+        def out:string ""
+        def i:int 0
+        while (i < 8) {
+            out = (out + (int_buffer_get c.samples i) + " ")
+            i = (i + 1)
+        }
+        print (out + d.count)
+    }
+}
