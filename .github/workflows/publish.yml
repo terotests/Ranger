@@ -9,6 +9,11 @@ on:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    # npm trusted publishing: npm accepts this workflow's own OIDC identity
+    # (terotests/Ranger, publish.yml), so there is no token to store or renew.
+    permissions:
+      contents: read
+      id-token: write
 
     steps:
       - name: Checkout repository
@@ -38,7 +43,6 @@ jobs:
           npm run compile
           npm run module
 
+      # Trusted publishing needs npm 11.5.1 or later; Node 22 ships npm 10.
       - name: Publish to NPM
-        run: npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npx --yes npm@11 publish --access public
