@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Rust: no `unused_parens` warnings from operator templates.** The pair of
+  parentheses a template puts around its whole result is dropped where the
+  position already delimits it: a call or `push` argument, a `return` value, a
+  tail expression and the right side of a compound assignment
+  (`out.push((a & 255))` → `out.push(a & 255)`). A pair with a top-level comma
+  (a tuple) stays. `tests/native/core_vectors.rgr` went from 30 such warnings
+  to none.
+
 ## [4.3.0]
 
 Everything below up to 4.1.0 has collected since that release; part of it was

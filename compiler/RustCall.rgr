@@ -486,10 +486,15 @@ extension RangerRustClassWriter {
       ; Get the called function's descriptor if available
       def calledFnDesc@(optional):RangerAppFunctionDesc node.fnDesc
       
+      def argPm491@(units):int (0 - 1)
+      def argPl491:int (0 - 1)
       for pms arg:CodeNode i {
+        wr.stripParensSince(argPm491 argPl491)
         if ((i > 0) || hc_wrote_selfrc) {
           wr.out(", " false)
         }
+        argPm491 = (wr.lineMark())
+        argPl491 = (wr.lineMarkLine())
         ; Check if this arg should use a pre-evaluated temp variable
         if ((strlen arg.rust_use_tmpvar) > 0) {
           ; …and it still takes the borrow the parameter declares: the
@@ -618,6 +623,7 @@ extension RangerRustClassWriter {
           }
         }
       }
+      wr.stripParensSince(argPm491 argPl491)
       ctx.unsetInExpr()
       wr.out(")" false)
       if ((strlen exprSelfRcTmp) > 0) {
@@ -829,10 +835,15 @@ extension RangerRustClassWriter {
       return true
     })
     
+    def argPm834@(units):int (0 - 1)
+    def argPl834:int (0 - 1)
     for pms arg:CodeNode i {
+      wr.stripParensSince(argPm834 argPl834)
       if (i > 0) {
         wr.out(", " false)
       }
+      argPm834 = (wr.lineMark())
+      argPl834 = (wr.lineMarkLine())
       ; Check if this arg should use a pre-evaluated temp variable
       if ((strlen arg.rust_use_tmpvar) > 0) {
         wr.out(arg.rust_use_tmpvar false)
@@ -842,6 +853,7 @@ extension RangerRustClassWriter {
         this.WalkNode(arg ctx wr)
       }
     }
+    wr.stripParensSince(argPm834 argPl834)
     ctx.unsetInExpr()
     wr.out(")" false)
     if ((ctx.expressionLevel()) == 0) {
@@ -1264,11 +1276,16 @@ extension RangerRustClassWriter {
         def fnD2@(optional):RangerAppFunctionDesc node.fnDesc
         if (!null? fnD2) {
           def fnDesc:RangerAppFunctionDesc (unwrap fnD2)
+          def argPm1270@(units):int (0 - 1)
+          def argPl1270:int (0 - 1)
           for fnDesc.params arg:RangerAppParamDesc i {
             def n@(optional):CodeNode (itemAt givenArgs.children i)
+            wr.stripParensSince(argPm1270 argPl1270)
             if ((i > 0) || pre_wrote_selfrc) {
               wr.out(", " false)
             }
+            argPm1270 = (wr.lineMark())
+            argPl1270 = (wr.lineMarkLine())
             def tmpVar:string (itemAt tempVars i)
             if ((strlen tmpVar) > 0) {
               ; Use pre-evaluated temp var - check if needs &mut or &
@@ -1421,6 +1438,7 @@ extension RangerRustClassWriter {
               }
             }
           }
+          wr.stripParensSince(argPm1270 argPl1270)
         }
         wr.out(")" false)
         this.closeSelfRcReceiverHoist(rgHoisted wr)
@@ -1493,11 +1511,16 @@ extension RangerRustClassWriter {
         rust_path_head_mut = false
         wr.out("(" false)
         def callFn:RangerAppFunctionDesc (unwrap node.fnDesc)
+        def argPm1499@(units):int (0 - 1)
+        def argPl1499:int (0 - 1)
         for callFn.params arg:RangerAppParamDesc i {
           def n@(optional):CodeNode (itemAt givenArgs.children i)
+          wr.stripParensSince(argPm1499 argPl1499)
           if (i > 0) {
             wr.out(", " false)
           }
+          argPm1499 = (wr.lineMark())
+          argPl1499 = (wr.lineMarkLine())
           if (null? n) {
             def nameN:CodeNode (unwrap arg.nameNode)
             def defVal@(optional):CodeNode (nameN.getFlag("default"))
@@ -1620,6 +1643,7 @@ extension RangerRustClassWriter {
             }
           }
         }
+        wr.stripParensSince(argPm1499 argPl1499)
         wr.out(")" false)
         this.closeSelfRcReceiverHoist(rgHoisted wr)
         rgHoisted = false
@@ -1667,11 +1691,16 @@ extension RangerRustClassWriter {
           ; a receiverless method still takes the hidden receiver handle
           def selfCallSelfRc:boolean (this.writeSelfRcReceiverArg(node fc ctx wr))
           def callFn:RangerAppFunctionDesc (unwrap node.fnDesc)
+          def argPm1673@(units):int (0 - 1)
+          def argPl1673:int (0 - 1)
           for callFn.params arg:RangerAppParamDesc i {
             def n@(optional):CodeNode (itemAt givenArgs.children i)
+            wr.stripParensSince(argPm1673 argPl1673)
             if ((i > 0) || selfCallSelfRc) {
               wr.out(", " false)
             }
+            argPm1673 = (wr.lineMark())
+            argPl1673 = (wr.lineMarkLine())
             if (null? n) {
               def nameN:CodeNode (unwrap arg.nameNode)
               def defVal@(optional):CodeNode (nameN.getFlag("default"))
@@ -1793,6 +1822,7 @@ extension RangerRustClassWriter {
               }
             }
           }
+          wr.stripParensSince(argPm1673 argPl1673)
           wr.out(")" false)
           this.closeSelfRcReceiverHoist(rgHoisted wr)
           rgHoisted = false
@@ -1844,11 +1874,16 @@ extension RangerRustClassWriter {
           ; call still has to hand it over
           def staticSelfRc:boolean (this.writeSelfRcReceiverArg(node fc ctx wr))
           def callFn:RangerAppFunctionDesc (unwrap node.fnDesc)
+          def argPm1850@(units):int (0 - 1)
+          def argPl1850:int (0 - 1)
           for callFn.params arg:RangerAppParamDesc i {
             def n@(optional):CodeNode (itemAt givenArgs.children i)
+            wr.stripParensSince(argPm1850 argPl1850)
             if ((i > 0) || staticSelfRc) {
               wr.out(", " false)
             }
+            argPm1850 = (wr.lineMark())
+            argPl1850 = (wr.lineMarkLine())
             if (null? n) {
               def nameN:CodeNode (unwrap arg.nameNode)
               def defVal@(optional):CodeNode (nameN.getFlag("default"))
@@ -1969,6 +2004,7 @@ extension RangerRustClassWriter {
               }
             }
           }
+          wr.stripParensSince(argPm1850 argPl1850)
           wr.out(")" false)
           this.closeSelfRcReceiverHoist(rgHoisted wr)
           rgHoisted = false
@@ -2030,11 +2066,16 @@ extension RangerRustClassWriter {
       wr.out("(" false)
       def std_wrote_selfrc:boolean (this.writeSelfRcReceiverArg(node fc ctx wr))
       def callFn:RangerAppFunctionDesc (unwrap node.fnDesc)
+      def argPm2036@(units):int (0 - 1)
+      def argPl2036:int (0 - 1)
       for callFn.params arg:RangerAppParamDesc i {
         def n@(optional):CodeNode (itemAt givenArgs.children i)
+        wr.stripParensSince(argPm2036 argPl2036)
         if ((i > 0) || std_wrote_selfrc) {
           wr.out(", " false)
         }
+        argPm2036 = (wr.lineMark())
+        argPl2036 = (wr.lineMarkLine())
         if (null? n) {
           def nameN:CodeNode (unwrap arg.nameNode)
           def defVal@(optional):CodeNode (nameN.getFlag("default"))
@@ -2378,6 +2419,7 @@ extension RangerRustClassWriter {
         }
         }
       }
+      wr.stripParensSince(argPm2036 argPl2036)
       wr.out(")" false)
       this.closeSelfRcReceiverHoist(rgHoisted wr)
       rgHoisted = false
@@ -2400,15 +2442,20 @@ extension RangerRustClassWriter {
         ; A keyword marker of a record constructor names the field and carries
         ; no value. The signature drops it, so the call drops it as well.
         def written 0
+        def argPm2410@(units):int (0 - 1)
+        def argPl2410:int (0 - 1)
         for c.params arg:RangerAppParamDesc i {
           def argumentName:CodeNode (unwrap arg.nameNode)
           if (argumentName.hasFlag("keyword")) {
             continue
           }
           def n:CodeNode (itemAt givenArgs.children i)
+          wr.stripParensSince(argPm2410 argPl2410)
           if (written > 0) {
             wr.out(", " false)
           }
+          argPm2410 = (wr.lineMark())
+          argPl2410 = (wr.lineMarkLine())
           written = written + 1
           ; a constructor parameter of a shared class holds the Rc, and a
           ; `new` on the right hands back the bare struct — `(new CodeNode
@@ -2461,6 +2508,7 @@ extension RangerRustClassWriter {
             }
           }
         }
+        wr.stripParensSince(argPm2410 argPl2410)
       }
       wr.out(")" false)
     }

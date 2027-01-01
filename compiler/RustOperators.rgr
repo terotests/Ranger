@@ -369,9 +369,13 @@ extension RangerRustClassWriter {
     this.WriteVRef(left ctx wr)
     ctx.unsetInLhs()
     wr.out(((" " + op) + "= ") false)
+    def cmpMark@(units):int (wr.lineMark())
+    def cmpLine:int (wr.lineMarkLine())
     ctx.setInExpr()
     this.WalkNode((rr.getThird()) ctx wr)
     ctx.unsetInExpr()
+    ; `r |= (1 << n);` -- the operator already delimits its right side
+    wr.stripParensSince(cmpMark cmpLine)
     wr.out(";" true)
     return true
   }
@@ -2482,6 +2486,7 @@ extension RangerRustClassWriter {
           wr.out("Rc::new(RefCell::new(" false)
         }
         def retMark:int (wr.lineMark())
+        def retLine:int (wr.lineMarkLine())
         ctx.setInExpr()
         this.WalkNode(retVal ctx wr)
         ctx.unsetInExpr()
@@ -2569,6 +2574,9 @@ extension RangerRustClassWriter {
             wr.out(((" as Rc<RefCell<dyn " + retTraitName) + "Trait>>") false)
           }
         }
+        ; `return` and the tail position delimit the value themselves: the
+        ; pair around a whole `(v & 65535)` is rustc's unused_parens
+        wr.stripParensSince(retMark retLine)
         if node.rust_is_tail_return {
           wr.out("" true)
         } {
@@ -2838,6 +2846,10 @@ extension RangerRustClassWriter {
       rust_lhs_is_receiver = false
       ctx.unsetInLhs()
       wr.out(".push(" false)
+      ; the call's own `( … )` delimits the element, so a pair the operand's
+      ; template put around all of it comes off again (unused_parens)
+      def pushMark@(units):int (wr.lineMark())
+      def pushLine:int (wr.lineMarkLine())
       ; an element of a shared class is an Rc: wrap a raw value, clone a
       ; wrapped name, take an owned Rc as it is
       if (this.rustClassIsShared(arr_type ctx)) {
@@ -2860,6 +2872,7 @@ extension RangerRustClassWriter {
           }
         }
         ctx.unsetInExpr()
+        wr.stripParensSince(pushMark pushLine)
         wr.out(");" true)
         return
       }
@@ -2917,6 +2930,7 @@ extension RangerRustClassWriter {
         }
       }
       ctx.unsetInExpr()
+      wr.stripParensSince(pushMark pushLine)
       wr.out(");" true)
       return
     }
