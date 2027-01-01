@@ -34,19 +34,19 @@ const TOOL: Record<string, string> = {
   php: "php --version",
 };
 
-function write(src: string, lang: string): string {
+function write(src: string, lang: string, flags: string[] = []): string {
   const name = path.basename(src).replace(/\W/g, "_");
-  const dir = path.join(OUT, name, lang);
+  const dir = path.join(OUT, name, lang + flags.join(""));
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   const file = `main.${EXT[lang]}`;
-  const c = run("node", ["dist/rgrc.js", `-l=${lang}`, `${FIX}/${src}`, "-nodecli", `-d=${path.relative(ROOT, dir)}`, `-o=${file}`]);
+  const c = run("node", ["dist/rgrc.js", `-l=${lang}`, `${FIX}/${src}`, "-nodecli", ...flags, `-d=${path.relative(ROOT, dir)}`, `-o=${file}`]);
   expect(c.status === 0 && !c.out.includes("[FAIL]"), c.out).toBe(true);
   return path.join(dir, file);
 }
 
-function printed(src: string, lang: string): string {
-  const file = write(src, lang);
+function printed(src: string, lang: string, flags: string[] = []): string {
+  const file = write(src, lang, flags);
   const bin = path.join(path.dirname(file), "main.bin");
   if (lang === "es6") return run("node", [file]).stdout;
   if (lang === "python") return run("python3", [file]).stdout;
@@ -94,6 +94,18 @@ const CASES: [string, string[], string][] = [
     "sa value that does not fit in place 2 / a value that does not fit in place 2",
     "3",
   ].join("\n") + "\n"],
+  // shared, weak, inherited and replaced objects
+  ["pointers.rgr", ["rust", "go", "cpp", "php", "python"], [
+    "a 2",
+    "up oak",
+    "elm",
+    "a",
+    "left 0 a",
+    "area 25",
+    "sum 499500",
+    "tags green,small,seen",
+    "none []",
+  ].join("\n") + "\n"],
 ];
 
 describe("one program, the same answer on every target", () => {
@@ -102,6 +114,15 @@ describe("one program, the same answer on every target", () => {
     for (const lang of langs) {
       it.skipIf(!has(TOOL[lang]))(`${src}: ${lang}`, () => expect(printed(src, lang)).toBe(expected), 180000);
     }
+  }
+
+  // rg_rc, the pointer of -cpp-single-thread; needs libstdc++
+  const LIBSTDCXX = spawnSync("g++", ["-E", "-x", "c++", "-"], { input: "#include <memory>\n#ifndef __GLIBCXX__\n#error\n#endif\n" }).status === 0;
+  for (const src of ["pointers.rgr", "frozen.rgr", "copies.rgr"]) {
+    it.skipIf(!LIBSTDCXX)(`${src}: cpp -cpp-single-thread -native-fast-alloc`, () => {
+      const expected = CASES.find((c) => c[0] === src)![2];
+      expect(printed(src, "cpp", ["-cpp-single-thread", "-native-fast-alloc"])).toBe(expected);
+    }, 180000);
   }
 
   it("dart and scala: % and continue", () => {

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **C++ with `-cpp-single-thread`: a one-word pointer.** A class without a
+  base or a subclass is counted by `rg_rc`, with the counts just before the
+  object, instead of libstdc++'s two-word `__shared_ptr`. Classes in a
+  hierarchy keep the old pointer.
+- **C++ from `.rs`: a `Result` makes no object for the value it does not
+  have yet**, and `join` adds up one string instead of writing to a stream.
+
 ## [4.3.1]
 
 ### Changed
