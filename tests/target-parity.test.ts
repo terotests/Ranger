@@ -69,6 +69,9 @@ const CASES: [string, string[], string][] = [
   ["native_import.rs", ["go", "cpp"], "one\ntwo\n"],
   ["names.rgr", ["rust", "go", "cpp", "php", "python"], "2\n3\n5\nx\nz\n3\n-1\n-3\n3\n-3\n"],
   ["copies.rgr", ["rust", "go", "cpp", "php", "python"], "20\ns1s2\ntwo:3 two:3\n2\nn10\n"],
+  ["loops.rgr", ["rust", "go", "cpp", "php", "python"], "23988\n35982\n35982\n71964\na4000b4000x40003\n"],
+  // PHP's loose `==`: '1e1' is '10', a key "12" is the int 12, objects by fields
+  ["equal.rgr", ["rust", "go", "cpp", "php", "python"], "ne\nne\n0\n1\n1\nkey\nkey2\n0\nother\ntwo\nhas\ngood\n"],
 ];
 
 describe("one program, the same answer on every target", () => {
@@ -90,6 +93,15 @@ describe("no copies the program did not ask for", () => {
     const code = fs.readFileSync(write("copies.rgr", "cpp"), "utf8");
     expect(code).toMatch(/Ev::eval\( int depth , const std::shared_ptr<Env>& env \)/);
     expect(code).toContain('std::string_view("a_rather_long_keyword_one", 25)');
+  });
+
+  it("Rust: a loop over objects held by value copies none of them", () => {
+    const code = fs.readFileSync(write("loops.rgr", "rust"), "utf8");
+    expect(code).toContain("for c in &self.cols {");
+    expect(code).toContain("for (k, c) in (0i64..).zip(self.cols.iter()) {");
+    expect(code).toContain("let __it_c = std::mem::take(&mut self.cols);");
+    expect(code).toContain("self.cols = __it_c;");
+    expect(code).not.toMatch(/cloned\(\)|cols\.clone\(\)|\bc\.clone\(\)/);
   });
 
   it("Rust: a value made in the function moves out", () => {

@@ -1,0 +1,109 @@
+; A loop over objects that hold lists, inside another loop: the item is read,
+; stored, handed on, called and indexed, and must not be copied with its list.
+class Column {
+  def name:string ""
+  def values:[int]
+  fn total:int () {
+    def t:int 0
+    for values v:int i {
+      t = (t + v)
+    }
+    return t
+  }
+  fn at:int (i:int) {
+    return (itemAt values i)
+  }
+}
+class Table {
+  def title:string "t"
+  def cols:[Column]
+  def hits:int 0
+  sfn make:Column (name:string n:int) {
+    def c (new Column ())
+    c.name = name
+    def i:int 0
+    while (i < n) {
+      push c.values (i % 7)
+      i = (i + 1)
+    }
+    return c
+  }
+  fn add:void (name:string n:int) {
+    push cols (Table.make(name n))
+  }
+  fn note:void (n:int) {
+    hits = (hits + n)
+  }
+  sfn size:int (c:Column) {
+    return (array_length c.values)
+  }
+  ; the body reads only
+  fn sum:int (rows:int) {
+    def t:int 0
+    def r:int 0
+    while (r < rows) {
+      for cols c:Column k {
+        t = (t + (c.at(r)))
+      }
+      r = (r + 1)
+    }
+    return t
+  }
+  ; the body writes another field and wants the index
+  fn mark:int (rows:int) {
+    def r:int 0
+    while (r < rows) {
+      for cols c:Column k {
+        hits = (hits + ((itemAt c.values r) * k))
+      }
+      r = (r + 1)
+    }
+    return hits
+  }
+  ; the body changes `this` through a method
+  fn notes:int (rows:int) {
+    def r:int 0
+    while (r < rows) {
+      for cols c:Column k {
+        this.note((itemAt c.values r))
+      }
+      r = (r + 1)
+    }
+    return hits
+  }
+}
+class Main {
+  sfn local:int (cols:[Column] rows:int) {
+    def t:int 0
+    def r:int 0
+    while (r < rows) {
+      for cols c:Column k {
+        if (c.name != "x") {
+          t = (t + (itemAt c.values r))
+        }
+      }
+      r = (r + 1)
+    }
+    return t
+  }
+  sfn main:void () {
+    def t (new Table ())
+    def n:int 4000
+    t.add("a" n)
+    t.add("b" n)
+    t.add("x" n)
+    print (to_string (Main.local(t.cols n)))
+    print (to_string (t.sum(n)))
+    print (to_string (t.mark(n)))
+    print (to_string (t.notes(n)))
+    def kept:[Column]
+    def names:string ""
+    for t.cols c:Column i {
+      if ((c.total()) > 0) {
+        push kept (Table.make(c.name 1))
+      }
+      names = (names + (c.name + (Table.size(c))))
+    }
+    print (names + (array_length kept))
+  }
+}

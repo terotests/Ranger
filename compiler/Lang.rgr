@@ -5507,6 +5507,9 @@ def r_div_f64(a, b):
                 ; makes a Ref that dies at the end of the `match` line, while
                 ; the &str borrowed out of it has to live for the whole match
                 rust ( nl "let __sw = " (e 1) ".clone();" nl "match &*(__sw) {" I (block 2) nl "_ => {}" i nl "}" nl )
+                ; PHP's switch compares loosely ('1e1' is '10'); a leading letter
+                ; on both sides keeps them texts
+                php ( "switch ('s' . (" (e 1) ") ) { " I (block 2) i "}" )
                 * ( "switch (" (e 1) " ) { " I (block 2) i "}" )
             }
         }
@@ -5555,6 +5558,7 @@ def r_div_f64(a, b):
                 cpp ( nl "case " (e 1)" : " nl I "{" nl I (block 2) nl "break;" i nl "}" i )
                 python ( nl "case " (e 1) ":" nl I "pass" nl (block 2) nl i )
                 rust ( nl "\"" (estr 1) "\" => {" nl I (block 2) nl i "}" nl )
+                php ( nl "case 's' . " (e 1)" : " nl I (block 2) nl "break;" i )
                 * ( nl "case " (e 1)" : " nl I (block 2) nl "break;" i )
             }
         }
@@ -6048,7 +6052,7 @@ case class customException(smth:String)  extends Exception
                 ; are read once before the block.
                 go ( (forkctx _ ) (def 2) (def 3) "for " (e 3) ", " (e 2) " := range " (e 1) " {" nl I "_ = " (e 3) nl "_ = " (e 2) nl (block 4) nl i "}" )
                 python ( (forkctx _ ) (def 2) (def 3) "for " (e 3) ", " (e 2) " in " (e 1) ".items():" nl I (block 4) nl i )
-                php ( (forkctx _ ) (def 2) (def 3) "foreach ( " (e 1) " as " (e 3) " => " (e 2) " ) {" nl I (block 4) nl i "}" )
+                php ( (forkctx _ ) (def 2) (def 3) "foreach ( " (e 1) " as " (e 3) " => " (e 2) " ) {" nl I (e 3) " = (string)" (e 3) ";" nl (block 4) nl i "}" )
                 kotlin ( (forkctx _ ) (def 2) (def 3) "for ( (" (e 3) ", " (e 2) ") in " (e 1) " ) {" nl I (block 4) nl i "}" )
                 swift3 ( (forkctx _ ) (def 2) (def 3) "for (" (e 3) ", " (e 2) ") in " (e 1) " {" nl I (block 4) nl i "}" )
                 swift6 ( (forkctx _ ) (def 2) (def 3) "for (" (e 3) ", " (e 2) ") in " (e 1) " {" nl I (block 4) nl i "}" )
@@ -6073,7 +6077,7 @@ case class customException(smth:String)  extends Exception
                 dart ( (forkctx _ ) (def 2) "for ( var " (e 2) " in " (e 1) ".keys ) {" nl I (block 3) nl i "}" )
                 go ( (forkctx _ ) (def 2) "for " (e 2) " := range " (e 1) " {" nl I "_ = " (e 2) nl (block 3) nl i "}" )
                 python ( (forkctx _ ) (def 2) "for " (e 2) " in " (e 1) ":" nl I (block 3) nl i )
-                php ( (forkctx _ ) (def 2) "foreach ( array_keys(" (e 1) ") as " (e 2) " ) {" nl I (block 3) nl i "}" )
+                php ( (forkctx _ ) (def 2) "foreach ( array_keys(" (e 1) ") as " (e 2) " ) {" nl I (e 2) " = (string)" (e 2) ";" nl (block 3) nl i "}" )
                 kotlin ( (forkctx _ ) (def 2) "for ( " (e 2) " in " (e 1) ".keys ) {" nl I (block 3) nl i "}" )
                 swift3 ( (forkctx _ ) (def 2) "for " (e 2) " in " (e 1) ".keys {" nl I (block 3) nl i "}" )
                 swift6 ( (forkctx _ ) (def 2) "for " (e 2) " in " (e 1) ".keys {" nl I (block 3) nl i "}" )
@@ -8140,7 +8144,8 @@ fn rg_substring(s: &str, from: i64, to: i64) -> String {
                 swift3 ("Array(" (e 1) ".keys)")
                 swift6 ("Array(" (e 1) ".keys)")
                 scala ( "collection.mutable.ArrayBuffer(" (e 1) ".keys.toSeq: _*)")
-                php ("array_keys(" (e 1) ")")
+                ; a numeric key such as "12" is an int in a PHP array
+                php ("array_map('strval', array_keys(" (e 1) "))")
                 es6 ( "Object.keys(" (e 1) ")")
                 csharp ( "new List<String>(" (e 1) ".Keys)")
                 python ( "list(" (e 1) ".keys())" )
@@ -11845,6 +11850,8 @@ std::string r_cpp_str_to_uppercase(const std::string& original)
                 java7 ( (e 1) ".equals(" (e 2) ")" )
                 rust ( (custom _) )
                 cpp ( (custom _) )
+                ; loose `==` compares numeric strings as numbers: '1e1' == '10'
+                php ( (e 1) " === " (e 2) )
                 * ( (e 1) " == " (e 2) )
             }
         }
@@ -11857,6 +11864,15 @@ std::string r_cpp_str_to_uppercase(const std::string& original)
         ==              cmdEqual:boolean ( left:T right:T ) {
             templates {
                 rust ( (custom _) )
+                ; PHP's `==` compares objects field by field and '0' with '00' as
+                ; numbers; rg_eq is the same object, the same text, or equal numbers
+                php ( "rg_eq(" (e 1) ", " (e 2) ")"
+(create_polyfill "
+function rg_eq($a, $b) {
+  if ((is_int($a) || is_float($a)) && (is_int($b) || is_float($b))) { return $a == $b; }
+  return $a === $b;
+}
+"))
                 java7 ( "rg_eq(" (e 1) ", " (e 2) ")"
 (create_polyfill "
 static boolean rg_eq(Object a, Object b) {
@@ -11957,6 +11973,7 @@ static boolean rg_eq(Object a, Object b) {
                 java7 ( "!" (e 1) ".equals(" (e 2) ")")
                 rust ( (custom _) )
                 cpp ( (custom _) )
+                php ( (e 1) " !== " (e 2) )
                 * ( (e 1) " != " (e 2) )
             }
         }
@@ -11983,6 +12000,13 @@ static boolean rg_eq(Object a, Object b) {
         !=               cmdNeq:boolean ( left:T right:T ) {
             templates {
                 rust ( (custom _) )
+                php ( "!rg_eq(" (e 1) ", " (e 2) ")"
+(create_polyfill "
+function rg_eq($a, $b) {
+  if ((is_int($a) || is_float($a)) && (is_int($b) || is_float($b))) { return $a == $b; }
+  return $a === $b;
+}
+"))
                 java7 ( "!rg_eq(" (e 1) ", " (e 2) ")"
 (create_polyfill "
 static boolean rg_eq(Object a, Object b) {

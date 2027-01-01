@@ -1,0 +1,50 @@
+; Texts that look like numbers, map keys that are digits, and two objects with
+; the same fields.
+class N { def v:int 0 }
+class Main {
+  sfn sw:int (s:string) {
+    switch s {
+      case "10" {
+        return 1
+      }
+      case "abc" {
+        return 2
+      }
+      default {
+        return 0
+      }
+    }
+    return 9
+  }
+  sfn main:void () {
+    def a "0"
+    def b "00"
+    if (a == b) { print "eq" } { print "ne" }
+    if ("1e1" != ("1" + "0")) { print "ne" } { print "eq" }
+    print (to_string (Main.sw("1e1")))
+    print (to_string (Main.sw("10")))
+    def l:[string] ([] "1e1" "10" "9")
+    print (to_string (indexOf l "10"))
+    def m:[string:int]
+    set m "12" 1
+    set m "x" 2
+    for (keys m) k:string i { if (k == "12") { print "key" } }
+    for m kk:string { if (kk == "12") { print "key2" } }
+    def ks (keys m)
+    print (to_string (indexOf ks "12"))
+    def n1 (new N ())
+    def n2 (new N ())
+    def n3 n1
+    n3.v = 0
+    if (n1 == n2) { print "same" } { print "other" }
+    def d:double 2.0
+    def i:int 2
+    if (d == (to_double i)) { print "two" }
+    if (has m "12") { print "has" }
+    def o@(optional):string
+    o = "00"
+    if ((unwrap o) == "0") { print "bad" } { print "good" }
+    def e:string ""
+    if (e == "0") { print "bad" }
+  }
+}

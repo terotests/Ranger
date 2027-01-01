@@ -59,6 +59,15 @@ already in 4.2.0, which was published without a heading of its own.
 
 ### Fixed
 
+- **Rust: a `for` loop over objects held by value does not copy them.** A
+  body that only reads the item binds `&T`, also when it wants the index. A
+  list in a field of `this`, when the body calls a method that changes `this`,
+  is moved out for the loop and put back if nothing the body runs names it.
+  Copied per iteration before, with every list in the object.
+- **PHP: `==` and `switch` of strings compare texts.** PHP's loose `==` takes
+  `'1e1'` and `'10'` for equal numbers. Two objects are equal when they are
+  the same object, not when their fields are. Map keys such as `"12"`, which
+  PHP stores as ints, come back as strings.
 - **Rust front-end: a write to a map, set or list inside a `Vec` lands
   there** on C++, PHP and Swift; it went to a copy (ISSUES.md #108).
 - **Python, Dart: `%` of a negative number keeps the sign of the left side**,

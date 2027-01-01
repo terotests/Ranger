@@ -2851,6 +2851,16 @@ extension RangerRustClassWriter {
     }
   }
 
+  fn rustFieldReach:FieldReach (ctx:RangerAppWriterContext) {
+    if (!null? rust_field_reach) {
+      return (unwrap rust_field_reach)
+    }
+    def reach:FieldReach (new FieldReach())
+    reach.collect(ctx)
+    rust_field_reach = reach
+    return reach
+  }
+
   ; May this `&mut` argument be moved out of its field for the call? Only a
   ; plain path to a buffer or an array field, which no other argument and
   ; nothing the callee runs names.
@@ -2879,13 +2889,7 @@ extension RangerRustClassWriter {
     if (plainVec == false) {
       return false
     }
-    def reach:FieldReach (new FieldReach())
-    if (null? rust_field_reach) {
-      reach.collect(ctx)
-      rust_field_reach = reach
-    } {
-      reach = (unwrap rust_field_reach)
-    }
+    def reach:FieldReach (this.rustFieldReach(ctx))
     def visited:[string]
     for args.children other:CodeNode oi {
       if (oi != idx) {

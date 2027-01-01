@@ -41381,6 +41381,9 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
     if ( node.rg_init_fold ) {
       if ( node.hasParamDesc ) {
         if ( this.rustFoldedInitIsWritable(node, ctx) ) {
+          const foldNN = node.children[1];
+          const foldP = foldNN.paramDesc;
+          foldP.rust_owned_local = true;
           this.rustWriteFoldedInit(node, ctx, wr);
           return;
         }
@@ -46167,6 +46170,15 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
       }
     }
   };
+  rustFieldReach (ctx) {
+    if ( (typeof(this.rust_field_reach) !== "undefined" && this.rust_field_reach != null )  ) {
+      return this.rust_field_reach;
+    }
+    const reach = new FieldReach();
+    reach.collect(ctx);
+    this.rust_field_reach = reach;
+    return reach;
+  };
   rustArgCanBeTaken (node, idx, ctx) {
     const args = node.getSecond();
     const arg = args.children[idx];
@@ -46192,13 +46204,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
     if ( plainVec == false ) {
       return false;
     }
-    let reach = new FieldReach();
-    if ( (this.rust_field_reach == null) ) {
-      reach.collect(ctx);
-      this.rust_field_reach = reach;
-    } else {
-      reach = this.rust_field_reach;
-    }
+    const reach = this.rustFieldReach(ctx);
     let visited = [];
     // Loop start
     for ( let oi = 0; oi < args.children.length; oi++) {
@@ -49061,6 +49067,159 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
     }
     return true;
   };
+  rustForItemIsReadOnly (body, itemName, clName, ctx) {
+    if ( this.rustNodeIsLambda(body) ) {
+      return this.rustTreeMentions(body, itemName) == false;
+    }
+    if ( body.expression == false ) {
+      if ( body.ns.length > 0 ) {
+        if ( body.ns[0] == itemName ) {
+          return body.ns.length >= 2;
+        }
+      }
+      if ( body.vref == itemName ) {
+        return false;
+      }
+    }
+    let skipTo = 0;
+    if ( body.children.length > 1 ) {
+      const h = body.getFirst();
+      const target = this.rustUnwrapParens(body.getSecond());
+      let writes = this.rustIsMutatingOpName(h.vref);
+      if ( h.vref == "=" ) {
+        writes = true;
+      }
+      if ( writes ) {
+        if ( this.rustTreeMentions(target, itemName) ) {
+          return false;
+        }
+      }
+      if ( h.vref == "push" && body.children.length == 3 ) {
+        if ( this.rustNodeIsName(body.children[2], itemName) ) {
+          return true;
+        }
+      }
+      let args;
+      if ( body.hasFnCall ) {
+        args = body.getSecond();
+        if ( h.ns.length >= 2 ) {
+          if ( h.ns[0] == itemName ) {
+            if ( h.ns.length != 2 ) {
+              return false;
+            }
+            if ( this.rustMethodTakesSharedSelf(clName, h.ns[1], ctx) == false ) {
+              return false;
+            }
+          }
+        }
+        skipTo = 2;
+      }
+      if ( body.has_call && body.children.length >= 3 ) {
+        args = body;
+        if ( this.rustTreeMentions(target, itemName) ) {
+          if ( this.rustNodeIsName(target, itemName) == false ) {
+            return false;
+          }
+          const mNode = body.children[2];
+          if ( this.rustMethodTakesSharedSelf(clName, mNode.vref, ctx) == false ) {
+            return false;
+          }
+        } else {
+          if ( this.rustForItemIsReadOnly(target, itemName, clName, ctx) == false ) {
+            return false;
+          }
+        }
+        skipTo = body.children.length;
+        if ( body.children.length >= 4 ) {
+          args = body.children[3];
+        } else {
+          args = undefined;
+        }
+      }
+      if ( (typeof(args) !== "undefined" && args != null )  ) {
+        const argList = args;
+        // Loop start
+        for ( let ai = 0; ai < argList.children.length; ai++) {
+          var a = argList.children[ai];
+          const arg = this.rustUnwrapParens(a);
+          let rooted = false;
+          if ( arg.ns.length > 0 ) {
+            rooted = arg.ns[0] == itemName;
+          }
+          if ( rooted && arg.expression == false ) {
+            if ( (body.fnDesc == null) ) {
+              return false;
+            }
+            const fd = body.fnDesc;
+            if ( ai >= fd.params.length ) {
+              return false;
+            }
+            const ap = fd.params[ai];
+            if ( ap.rust_borrow_type == 2 || ap.needs_cpp_reference ) {
+              return false;
+            }
+          } else {
+            if ( this.rustForItemIsReadOnly(arg, itemName, clName, ctx) == false ) {
+              return false;
+            }
+          }
+        }
+      }
+    }
+    // Loop start
+    for ( let ci = 0; ci < body.children.length; ci++) {
+      var ch = body.children[ci];
+      if ( ci >= skipTo ) {
+        if ( this.rustForItemIsReadOnly(ch, itemName, clName, ctx) == false ) {
+          return false;
+        }
+      }
+    }
+    return true;
+  };
+  rustNodeIsName (node, name) {
+    const n = this.rustUnwrapParens(node);
+    if ( n.expression ) {
+      return false;
+    }
+    return n.vref == name && n.ns.length < 2;
+  };
+  rustMethodTakesSharedSelf (clName, mName, ctx) {
+    if ( ctx.isDefinedClass(clName) == false ) {
+      return false;
+    }
+    const cl = ctx.findClass(clName);
+    const mO = cl.findMethod(mName);
+    if ( (mO == null) ) {
+      return false;
+    }
+    const m = mO;
+    return m.rust_mut_self == false && this.rustNeedsSelfRc(m, ctx) == false;
+  };
+  rustForBodyTakesSelf (body, ctx) {
+    if ( body.expression == false ) {
+      return body.vref == "this" && body.ns.length < 2;
+    }
+    if ( this.rustNodeIsLambda(body) ) {
+      return true;
+    }
+    if ( body.hasFnCall || body.has_call ) {
+      if ( (body.fnDesc == null) ) {
+        return true;
+      }
+      const fd = body.fnDesc;
+      if ( fd.rust_mut_self || this.rustNeedsSelfRc(fd, ctx) ) {
+        return true;
+      }
+    }
+    // Loop start
+    for ( const ch of body.children) {
+      if ( this.rustForBodyTakesSelf(ch, ctx) ) {
+        return true;
+      }
+    }
+    return false;
+  };
   rustForBodyTouchesCollection (body, coll) {
     if ( coll.vref.length > 0 ) {
       if ( this.rustTreeMentions(body, coll.vref) ) {
@@ -49082,7 +49241,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
     }
     return false;
   };
-  rustForCollBorrows (coll, ctx) {
+  rustForCollBorrows (coll, body, ctx) {
     const fcbN = coll.ns.length;
     if ( fcbN == 0 ) {
       return false;
@@ -49099,7 +49258,9 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
     if ( fcbRoot == "this" || ctx.isMemberVariable(fcbRoot) ) {
       const fcbFn = ctx.getCurrentMethod();
       if ( fcbFn.rust_mut_self ) {
-        return true;
+        if ( this.rustForBodyTakesSelf(body, ctx) ) {
+          return true;
+        }
       }
     }
     const fcbCls = ctx.getCurrentClass();
@@ -49140,6 +49301,130 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
     };
     return false;
   };
+  rustForCollCanBeTaken (coll, item, body, ctx) {
+    if ( coll.expression || coll.hasParamDesc == false ) {
+      return false;
+    }
+    const segs = coll.ns.length;
+    if ( segs > 2 ) {
+      return false;
+    }
+    if ( segs == 2 ) {
+      if ( coll.ns[0] != "this" ) {
+        return false;
+      }
+    }
+    const p = coll.paramDesc;
+    if ( p.is_class_variable == false || (p.nameNode == null) ) {
+      return false;
+    }
+    const nn = p.nameNode;
+    if ( nn.hasFlag("optional") ) {
+      return false;
+    }
+    if ( nn.array_type.length == 0 || nn.key_type.length > 0 ) {
+      return false;
+    }
+    if ( (typeof(this.rustCellFieldDesc(coll)) !== "undefined" && this.rustCellFieldDesc(coll) != null )  ) {
+      return false;
+    }
+    const clName = this.rustForItemClassName(item, ctx);
+    if ( ctx.isDefinedClass(clName) == false || this.rustClassIsShared(clName, ctx) ) {
+      return false;
+    }
+    if ( this.rustTreeMentions(body, "return") ) {
+      return false;
+    }
+    let bareThis = false;
+    body.forTree(((item, i) => { 
+      if ( item.vref == "this" && item.ns.length < 2 ) {
+        bareThis = true;
+      }
+    }));
+    if ( bareThis ) {
+      return false;
+    }
+    const reach = this.rustFieldReach(ctx);
+    let visited = [];
+    return reach.nodeTouches(body, p.name, visited) == false;
+  };
+  rustWriteTakenForLoop (coll, item, idx, body, ctx, wr) {
+    const itName = "__it_" + item.vref;
+    wr.out(("let " + itName) + " = std::mem::take(&mut ", false);
+    ctx.setInExpr();
+    ctx.setInLhs();
+    this.WalkNode(coll, ctx, wr);
+    ctx.unsetInLhs();
+    ctx.unsetInExpr();
+    wr.out(");", true);
+    let withIdx = false;
+    if ( idx.vref.length > 0 ) {
+      withIdx = this.rustTreeMentions(body, idx.vref);
+    }
+    let tail = ".iter()";
+    let mutPfx = "";
+    if ( this.rustForItemBindsRef(item, body, ctx) == false ) {
+      tail = ".iter().cloned()";
+      mutPfx = "mut ";
+    }
+    wr.out("for ", false);
+    if ( withIdx ) {
+      wr.out("(", false);
+      if ( idx.hasParamDesc ) {
+        const idxDesc = idx.paramDesc;
+        if ( idxDesc.set_cnt > 0 ) {
+          wr.out("mut ", false);
+        }
+      }
+      this.rustWriteOperand(idx, ctx, wr);
+      wr.out(", ", false);
+    }
+    wr.out(mutPfx, false);
+    this.rustWriteOperand(item, ctx, wr);
+    if ( withIdx ) {
+      wr.out((") in (0i64..).zip(" + itName) + (tail + ") {"), true);
+    } else {
+      wr.out((" in " + itName) + (tail + " {"), true);
+    }
+    wr.indent(1);
+    const tCtx = ctx.fork();
+    tCtx.restartExpressionLevel();
+    this.WalkNode(body, tCtx, wr);
+    wr.indent(-1);
+    wr.out("}", true);
+    ctx.setInExpr();
+    ctx.setInLhs();
+    this.WalkNode(coll, ctx, wr);
+    ctx.unsetInLhs();
+    ctx.unsetInExpr();
+    wr.out((" = " + itName) + ";", true);
+  };
+  rustForItemBindsRef (item, body, ctx) {
+    const clName = this.rustForItemClassName(item, ctx);
+    if ( ctx.isDefinedClass(clName) == false ) {
+      return false;
+    }
+    const cl = ctx.findClass(clName);
+    if ( (cl.is_system || cl.is_trait) || (cl.is_union || cl.is_type_param) ) {
+      return false;
+    }
+    if ( this.rustClassIsShared(clName, ctx) ) {
+      return false;
+    }
+    if ( item.hasParamDesc ) {
+      const p = item.paramDesc;
+      if ( p.set_cnt > 0 || p.is_captured ) {
+        return false;
+      }
+      if ( (typeof(p.nameNode) !== "undefined" && p.nameNode != null )  ) {
+        const nn = p.nameNode;
+        if ( nn.array_type.length > 0 || nn.key_type.length > 0 ) {
+          return false;
+        }
+      }
+    }
+    return this.rustForItemIsReadOnly(body, item.vref, clName, ctx);
+  };
   rustWriteForLoop (node, ctx, wr) {
     if ( node.children.length < 5 ) {
       return;
@@ -49164,6 +49449,14 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
         useIter = false;
       }
     }
+    if ( itemIsCopy == false ) {
+      if ( this.rustForCollBorrows(coll, body, ctx) ) {
+        if ( this.rustForCollCanBeTaken(coll, item, body, ctx) ) {
+          this.rustWriteTakenForLoop(coll, item, idx, body, ctx, wr);
+          return;
+        }
+      }
+    }
     if ( useIter ) {
       let needsMut = false;
       if ( item.hasParamDesc ) {
@@ -49172,7 +49465,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
           needsMut = true;
         }
       }
-      const hoistColl = this.rustForCollBorrows(coll, ctx);
+      const hoistColl = this.rustForCollBorrows(coll, body, ctx);
       const itName = "__it_" + itemName;
       if ( hoistColl ) {
         wr.out(("let " + itName) + " = ", false);
@@ -49191,6 +49484,9 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
         if ( this.rustForBodyOnlyReadsCopyFields(body, itemName, this.rustForItemClassName(item, ctx), ctx) ) {
           onlyReadsCopy = true;
         }
+        if ( (needsMut || onlyReadsCopy) == false ) {
+          onlyReadsCopy = this.rustForItemBindsRef(item, body, ctx);
+        }
       }
       let useAmp = onlyReadsCopy;
       if ( useAmp ) {
@@ -49200,6 +49496,12 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
           if ( this.rustClassIsShared(this.rustForItemClassName(item, ctx), ctx) ) {
             useAmp = false;
           }
+        }
+      }
+      if ( useAmp && coll.hasParamDesc ) {
+        const collP = coll.paramDesc;
+        if ( collP.rust_borrow_type > 0 || collP.needs_cpp_reference ) {
+          useAmp = false;
         }
       }
       if ( useAmp ) {
@@ -49230,6 +49532,29 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
       wr.indent(-1);
       wr.out("}", true);
       return;
+    }
+    if ( itemIsCopy == false && this.rustForItemBindsRef(item, body, ctx) ) {
+      let idxSet = 0;
+      if ( idx.hasParamDesc ) {
+        const idxDesc = idx.paramDesc;
+        idxSet = idxDesc.set_cnt;
+      }
+      if ( (idxSet == 0 && this.rustForBodyTouchesCollection(body, coll) == false) && this.rustForCollBorrows(coll, body, ctx) == false ) {
+        wr.out("for (", false);
+        this.rustWriteOperand(idx, ctx, wr);
+        wr.out(", ", false);
+        this.rustWriteOperand(item, ctx, wr);
+        wr.out(") in (0i64..).zip(", false);
+        this.rustWriteOperand(coll, ctx, wr);
+        wr.out(".iter()) {", true);
+        wr.indent(1);
+        const eCtx = ctx.fork();
+        eCtx.restartExpressionLevel();
+        this.WalkNode(body, eCtx, wr);
+        wr.indent(-1);
+        wr.out("}", true);
+        return;
+      }
     }
     const nName = "__n_" + idxName;
     wr.out(("let " + nName) + " = ", false);
