@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **C++ and Rust: compiling is fast again.** The collection alias pass
+  (4.3.0) walked every body a call could reach once for each call site, and
+  kept the functions it had seen in a list. It now reads each method name's
+  assignments and calls once, remembers the answer for a callee and path, and
+  keeps the seen names in a map. EVGBrowser's SDL host went from 15 minutes
+  to 26 s on C++ (20 s before the pass), with the same output.
+
 ## [4.3.2]
 
 ### Changed
