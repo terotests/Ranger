@@ -1,0 +1,44 @@
+; Rust wrote a pair of parentheses around a whole argument, return value,
+; tail expression and compound-assignment right side — rustc's unused_parens.
+class App {
+    def total:int 0
+    sfn lo:int (v:int) {
+        return (bit_and v 255)
+    }
+    sfn hi:int (v:int) {
+        def r:int (bit_shr v 8)
+        return (bit_and r 255)
+    }
+    sfn say:string (name:string v:int) {
+        return (name + "=" + (to_string v))
+    }
+    sfn bits:int (n:int) {
+        def r:int 0
+        def c:int 0
+        while (c < n) {
+            r = (bit_or r (bit_shl 1 c))
+            c = c + 1
+        }
+        return r
+    }
+    fn add:void (a:int b:int) {
+        total = total + ((a * 2) + b)
+    }
+    sfn main@(main):void () {
+        def out:[int]
+        def u1:int 3
+        def u2:int 9
+        push out (bit_and ((u1 * 16) + (bit_shr u2 2)) 255)
+        push out (App.lo(((u1 * 100) + u2)))
+        push out (App.hi(4660))
+        push out (App.bits(4))
+        def app:App (new App)
+        app.add((u1 + 1) u2)
+        push out app.total
+        print (App.say("len" (strlen "ab")))
+        print (App.say("sum" ((u1 * 2) - u2)))
+        for out v:int i {
+            print (to_string v)
+        }
+    }
+}

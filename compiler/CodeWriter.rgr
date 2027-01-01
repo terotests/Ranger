@@ -1289,7 +1289,19 @@ class CodeWriter {
     ; handed straight back to lineMarkIsParenGroup, so it never crosses a
     ; unit boundary. docs/plans/PLAN_STRING_INDEXING.md 3.3.
     fn lineMark@(units):int () {
+        ; a mark at the start of a line lands after the indentation the next
+        ; write would add, so the group it asks about starts at the mark
+        if ((strlen currentLine) == 0) {
+            this.addIndent()
+            this.syncColumnFromCurrentLine()
+        }
         return (strlen currentLine)
+    }
+
+    ; The line `lineMark` was taken on, so a caller whose expression may have
+    ; written a newline can tell that the mark no longer points into this line.
+    fn lineMarkLine:int () {
+        return lineNumber
     }
 
     ; Is everything written since `mark` one parenthesised group -- `(a + b)`
@@ -1309,6 +1321,8 @@ class CodeWriter {
             return false
         }
         def depth:int 0
+        ; `[ … ]` and `{ … }` nesting, whose commas are not the pair's
+        def inner:int 0
         def inStr:boolean false
         def inChr:boolean false
         def esc:boolean false
@@ -1340,6 +1354,17 @@ class CodeWriter {
                                     if (c == 40) {
                                         depth = depth + 1
                                     }
+                                    ; a comma directly inside the pair makes
+                                    ; it a tuple, `(a, b)`, not a wrapper
+                                    if ((c == 91) || (c == 123)) {
+                                        inner = inner + 1
+                                    }
+                                    if ((c == 93) || (c == 125)) {
+                                        inner = inner - 1
+                                    }
+                                    if (((c == 44) && (depth == 1)) && (inner == 0)) {
+                                        return false
+                                    }
                                     if (c == 41) {
                                         depth = depth - 1
                                         ; back to nothing before the end: the
@@ -1366,6 +1391,18 @@ class CodeWriter {
     ; delimits the expression -- the value of a `let`, the right side of an
     ; assignment, a call argument -- which is exactly where rustc's
     ; unused_parens fires.
+    ; stripLineMarkParens for a mark taken on line `line` (lineMarkLine): a
+    ; negative mark, or a line that has moved on, leaves the text alone.
+    fn stripParensSince:boolean (mark@(units):int line:int) {
+        if (mark < 0) {
+            return false
+        }
+        if (line != lineNumber) {
+            return false
+        }
+        return (this.stripLineMarkParens(mark))
+    }
+
     fn stripLineMarkParens:boolean (mark@(units):int) {
         if ((this.lineMarkIsParenGroup(mark)) == false) {
             return false

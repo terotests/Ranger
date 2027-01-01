@@ -24,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **C++: `obj.method(list[i])` as a statement** passed a reference to the
   element even when the method replaces that element, so the method read the
   new value. It now keeps a copy, as calls in an expression did.
+- **Rust: no `unused_parens` warnings from operator templates.** The pair of
+  parentheses a template puts around its whole result is dropped where the
+  position already delimits it: a call or `push` argument, a `return` value, a
+  tail expression and the right side of a compound assignment
+  (`out.push((a & 255))` → `out.push(a & 255)`). A pair with a top-level comma
+  (a tuple) stays. `tests/native/core_vectors.rgr` went from 30 such warnings
+  to none.
 
 ## [4.3.0]
 
