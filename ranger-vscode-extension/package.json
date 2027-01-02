@@ -95,7 +95,7 @@
     "vscode:prepublish": "npm run compile",
     "compile": "tsc -b",
     "watch": "tsc -b -w",
-    "lint": "eslint ./client/src ./server/src --ext .ts,.tsx",
+    "lint": "eslint ./client/src ./server/src",
     "postinstall": "cd client && npm install && cd ../server && npm install",
     "dev": "code --extensionDevelopmentPath . --new-window",
     "package:vsix": "npm run compile && npx @vscode/vsce package",
@@ -104,10 +104,10 @@
   },
   "devDependencies": {
     "@types/node": "^20.10.0",
-    "@typescript-eslint/eslint-plugin": "^6.13.0",
-    "@typescript-eslint/parser": "^6.13.0",
-    "@vscode/vsce": "^3.9.2",
-    "eslint": "^8.54.0",
+    "@typescript-eslint/eslint-plugin": "^8.79.0",
+    "@typescript-eslint/parser": "^8.79.0",
+    "@vscode/vsce": "^4.1.1",
+    "eslint": "^10.0.0",
     "typescript": "^5.3.2"
   },
   "overrides": {
@@ -120,11 +120,13 @@
     "markdown-it": "^14.3.0",
     "picomatch": "^2.3.2",
     "ajv@6": "6.15.0",
-    "brace-expansion@1": "1.1.18",
-    "brace-expansion@2": "2.1.4",
-    "brace-expansion@5": "5.0.9",
+    "brace-expansion@1": "1.1.22",
+    "brace-expansion@2": "2.1.8",
+    "brace-expansion@5": "5.1.6",
     "minimatch@3": "3.1.5",
     "minimatch@5": "5.1.9",
-    "minimatch@9": "9.0.9"
+    "@vscode/vsce": {
+      "minimatch": "^11.0.8"
+    }
   }
 }
