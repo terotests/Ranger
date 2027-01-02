@@ -107,6 +107,150 @@ class RangerCppClassWriter {
     return false
   }
 
+  ; `def e:Expr q.v` where `q` is a local value class (the `Result` of a call)
+  ; and nothing says `q` after it or `q.v` before it: the field is moved out.
+  fn cppMarkFieldTaken:void (p:RangerAppParamDesc node:CodeNode ctx:RangerAppWriterContext) {
+    def own:CodeNode (unwrap p.nameNode)
+    if ((own.value_type == RangerNodeType.Array) || (own.value_type == RangerNodeType.Hash) || (own.hasFlag("optional")) || ((ctx.isDefinedClass(own.type_name)) == false)) {
+      return
+    }
+    if ((this.cppIsValueClass((ctx.findClass(own.type_name)) ctx)) == false) {
+      return
+    }
+    def name:string (node.getSecond()).vref
+    def block:CodeNode (unwrap node.parent)
+    def last:int -1
+    def i:int ((indexOf block.children node) + 1)
+    if (i < 1) {
+      return
+    }
+    def from:int i
+    while (i < (array_length block.children)) {
+      if (this.cppMentions((itemAt block.children i) name)) {
+        last = i
+      }
+      i = (i + 1)
+    }
+    if (last < 0) {
+      return
+    }
+    def use:CodeNode (itemAt block.children last)
+    def op:string (use.getVRefAt(0))
+    def n:int (array_length use.children)
+    if ((((op == "def") || (op == "=") || (op == "push")) && (n == 3)) || ((op == "return") && (n == 2))) {
+      def value:CodeNode (itemAt use.children (n - 1))
+      if (value.expression || ((array_length value.ns) != 2) || ((array_length value.nsp) != 2) || ((itemAt value.ns 0) != name)) {
+        return
+      }
+      if (n == 3) {
+        def target:CodeNode (use.getSecond())
+        if ((this.cppMentions(target name)) || (target.hasFlag("refmut")) || (target.hasFlag("weak"))) {
+          return
+        }
+      }
+      def field:RangerAppParamDesc (itemAt value.nsp 1)
+      if (null? field.nameNode) {
+        return
+      }
+      def fn1:CodeNode (unwrap field.nameNode)
+      if ((fn1.value_type != RangerNodeType.Array) && (fn1.value_type != RangerNodeType.Hash) && (fn1.type_name != "string") && ((ctx.isDefinedClass(fn1.type_name)) == false)) {
+        return
+      }
+      i = from
+      while (i < last) {
+        if (this.cppNamesField((itemAt block.children i) name (itemAt value.ns 1))) {
+          return
+        }
+        i = (i + 1)
+      }
+      value.cpp_moved_here = true
+    }
+  }
+
+  ; `def rs__v1:Expr (RsImpl_Expr.zeroOf())`: the Rust lowering's temporary for
+  ; the value of an `if`, a `match` or a block. Every way through the code
+  ; below it assigns it before it is read, so no object is made for it.
+  fn cppIsFilledLater:boolean (node:CodeNode) {
+    def named:CodeNode (node.getSecond())
+    if ((startsWith named.vref "rs__v") == false) {
+      return false
+    }
+    def init:CodeNode (node.getThird())
+    while (init.expression && ((array_length init.children) == 1)) {
+      init = (init.getFirst())
+    }
+    if ((init.expression == false) || ((array_length init.children) == 0)) {
+      return false
+    }
+    def head:CodeNode (init.getFirst())
+    def n:int (array_length head.ns)
+    return ((n == 2) && ((itemAt head.ns 1) == "zeroOf"))
+  }
+
+  ; Does the constructor start with `this.f = param` for this field? Then the
+  ; default value would be made and thrown away.
+  fn cppConstructorSets:boolean (cl:RangerAppClassDesc field:string) {
+    if ((null? cl.constructor_fn) || ((array_length cl.extends_classes) > 0)) {
+      return false
+    }
+    def cf:RangerAppFunctionDesc (unwrap cl.constructor_fn)
+    if (null? cf.fnBody) {
+      return false
+    }
+    def body:CodeNode (unwrap cf.fnBody)
+    for body.children st:CodeNode i {
+      if (((array_length st.children) != 3) || ((st.getVRefAt(0)) != "=")) {
+        return false
+      }
+      def from:CodeNode (st.getThird())
+      def isParam:boolean false
+      for cf.params cp:RangerAppParamDesc cpi {
+        if ((from.expression == false) && (cp.name == from.vref)) {
+          isParam = true
+        }
+      }
+      if (isParam == false) {
+        return false
+      }
+      def to:CodeNode (st.getSecond())
+      if ((to.vref == ("this." + field)) || (to.vref == field)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  fn cppTakesWhole:boolean (st:CodeNode name:string) {
+    if ((array_length st.children) != 3) {
+      return false
+    }
+    def dn:CodeNode (st.getSecond())
+    def v:CodeNode (st.getThird())
+    if ((dn.hasFlag("place")) || (dn.hasFlag("borrow")) || (dn.hasFlag("refmut")) || (dn.hasFlag("weak"))) {
+      return false
+    }
+    return ((v.expression == false) && (v.vref == name) && ((array_length v.ns) < 2))
+  }
+
+  ; Is `name` used whole, or its `field`?
+  fn cppNamesField:boolean (node:CodeNode name:string field:string) {
+    def n:int (array_length node.ns)
+    if (n > 1) {
+      if (((itemAt node.ns 0) == name) && ((itemAt node.ns 1) == field)) {
+        return true
+      }
+    }
+    if ((node.vref == name) && (n < 2)) {
+      return true
+    }
+    for node.children ch:CodeNode i {
+      if (this.cppNamesField(ch name field)) {
+        return true
+      }
+    }
+    return false
+  }
+
   ; `def t:Token (new Token)` ... `push toks t`, and nothing says `t` after
   ; that: the list takes the value over instead of copying it. The last use
   ; has to be a `push` or a plain assignment in the block of the `def`, so no
@@ -115,6 +259,7 @@ class RangerCppClassWriter {
     if ((null? p.nameNode) || p.is_class_variable || p.is_captured || (null? node.parent)) {
       return
     }
+    this.cppMarkFieldTaken(p node ctx)
     ; a number moves as it copies
     def own:CodeNode (unwrap p.nameNode)
     if ((own.value_type != RangerNodeType.Array) && (own.value_type != RangerNodeType.Hash) && (own.type_name != "string") && ((ctx.isDefinedClass(own.type_name)) == false)) {
@@ -129,6 +274,12 @@ class RangerCppClassWriter {
     if (at < 0) {
       return
     }
+    ; does the variable hold the object itself, not a pointer to it?
+    def inPlace:boolean true
+    if (ctx.isDefinedClass(own.type_name)) {
+      def ocl:RangerAppClassDesc (ctx.findClass(own.type_name))
+      inPlace = (ocl.is_union || (this.cppIsValueClass(ocl ctx)))
+    }
     def last:int -1
     def i:int (at + 1)
     while (i < (array_length block.children)) {
@@ -136,11 +287,18 @@ class RangerCppClassWriter {
       if (this.cppMentions(st name)) {
         last = i
         ; a collection, or a place of the Rust lowering, may be a reference
-        ; into this value
-        if ((st.getVRefAt(0)) == "def") {
+        ; into this value; `def items:[T] tmp` takes the whole of it
+        if (((st.getVRefAt(0)) == "def") && ((this.cppTakesWhole(st name)) == false)) {
           def dn:CodeNode (st.getSecond())
           if ((dn.value_type == RangerNodeType.Array) || (dn.value_type == RangerNodeType.Hash) || (dn.hasFlag("place")) || (dn.hasFlag("borrow")) || (dn.hasFlag("refmut"))) {
             return
+          }
+          ; so may an object read out of it (cppLocalIsPlace)
+          if (inPlace && (ctx.isDefinedClass(dn.type_name)) && ((array_length st.children) == 3)) {
+            def from:CodeNode (st.getThird())
+            if ((from.hasFnCall || from.has_call || from.hasNewOper) == false) {
+              return
+            }
           }
         }
       }
@@ -154,7 +312,7 @@ class RangerCppClassWriter {
       return
     }
     def op:string (use.getVRefAt(0))
-    if ((op != "push") && (op != "=")) {
+    if ((op != "push") && (op != "=") && (op != "def")) {
       return
     }
     def value:CodeNode (use.getThird())
@@ -339,7 +497,13 @@ class RangerCppClassWriter {
     wr.out("// The trade this flag buys: a pointer copied ACROSS THREADS corrupts the" true)
     wr.out("// count silently rather than crashing. Opt-in for that reason." true)
     wr.out("#include <cstddef>" true)
+    wr.out("#include <cstdint>" true)
+    wr.out("#include <cstring>" true)
+    wr.out("#include <initializer_list>" true)
     wr.out("#include <new>" true)
+    wr.out("#include <tuple>" true)
+    wr.out("#include <variant>" true)
+    wr.out("#include <vector>" true)
     wr.out("#include <type_traits>" true)
     wr.out("#include <utility>" true)
     wr.out("template<class T> struct rg_plain : std::true_type {};" true)
@@ -418,6 +582,82 @@ class RangerCppClassWriter {
     wr.out("template<class T> using rg_weak_ptr = typename rg_kind<T, rg_plain<T>::value>::weak;" true)
     wr.out("template<class T> using rg_esft = typename rg_kind<T, rg_plain<T>::value>::self;" true)
     wr.out("template<class T, class... A> inline rg_ptr<T> rg_make(A&&... a) { return rg_kind<T, rg_plain<T>::value>::make(std::forward<A>(a)...); }" true)
+    this.writeCppUnionPrelude(wr)
+  }
+
+  fn writeCppUnionPrelude:void (wr:CodeWriter) {
+    wr.out("// Room for four at once: most lists hold a few, and growing 1, 2, 4 copies twice." true)
+    wr.out("template<class T, class U> inline void rg_push(std::vector<T>& v, U&& x) {" true)
+    wr.out("  if (v.capacity() == 0 && sizeof(T) <= 128) { v.reserve(4); }" true)
+    wr.out("  v.push_back(std::forward<U>(x));" true)
+    wr.out("}" true)
+    wr.out("// A closed union whose cases are one-word pointers or plain scalars. A" true)
+    wr.out("// std::variant goes through a table of functions to copy, move and destroy" true)
+    wr.out("// the case it holds; here a move is a copy of bytes and a copy adds one to" true)
+    wr.out("// the count. std::get and std::holds_alternative read it like a variant." true)
+    wr.out("template<class T> struct rg_is_rc : std::false_type {};" true)
+    wr.out("template<class T> struct rg_is_rc<rg_rc<T>> : std::true_type {};" true)
+    wr.out("template<class... A> class rg_union {" true)
+    wr.out("  static constexpr size_t most(std::initializer_list<size_t> v) { size_t m = 0; for (size_t x : v) { if (x > m) { m = x; } } return m; }" true)
+    wr.out("  template<class T> static constexpr int at() { int i = 0, r = -1; ((std::is_same<T, A>::value ? (void)(r < 0 ? r = i++ : i++) : (void)i++), ...); return r; }" true)
+    wr.out("  static constexpr uint64_t counted() { uint64_t m = 0; int i = 0; ((m |= (uint64_t)(rg_is_rc<A>::value ? 1 : 0) << i++), ...); return m; }" true)
+    wr.out("  alignas(A...) unsigned char b[most({sizeof(A)...})];" true)
+    wr.out("  unsigned char k;" true)
+    wr.out("  rg_counts* held() const noexcept { void* q; std::memcpy(&q, b, sizeof q); return q ? (rg_counts*)((char*)q - sizeof(rg_counts)) : nullptr; }" true)
+    wr.out("  bool rc() const noexcept { return (counted() >> k) & 1; }" true)
+    wr.out("#if defined(__GNUC__)" true)
+    wr.out("  __attribute__((noinline))" true)
+    wr.out("#endif" true)
+    wr.out("  void end() noexcept { int i = 0; ((i++ == k ? ((A*)(void*)b)->~A() : (void)0), ...); }" true)
+    wr.out("  void drop() noexcept { if (rc()) { if (rg_counts* c = held()) { if (c->strong == 1) { end(); } else { c->strong--; } } } }" true)
+    wr.out("  void take(const rg_union& o) noexcept { std::memcpy(b, o.b, sizeof b); k = o.k; }" true)
+    wr.out("  public :" true)
+    wr.out("  rg_union() : k(0) { new ((void*)b) typename std::tuple_element<0, std::tuple<A...>>::type(); }" true)
+    wr.out("  rg_union(const rg_union& o) noexcept { take(o); if (rc()) { if (rg_counts* c = held()) { c->strong++; } } }" true)
+    wr.out("  rg_union(rg_union&& o) noexcept { take(o); o.k = 63; }" true)
+    wr.out("  template<class T, class D = typename std::decay<T>::type, class = typename std::enable_if<(std::is_same<D, A>::value || ...)>::type>" true)
+    wr.out("  rg_union(T&& v) : k((unsigned char)at<D>()) {" true)
+    wr.out("    static_assert(((rg_is_rc<A>::value || std::is_trivially_copyable<A>::value) && ...) && sizeof...(A) < 63, \"rg_union case\");" true)
+    wr.out("    new ((void*)b) D(std::forward<T>(v));" true)
+    wr.out("  }" true)
+    wr.out("  rg_union& operator=(const rg_union& o) noexcept { rg_union t(o); return *this = std::move(t); }" true)
+    wr.out("  rg_union& operator=(rg_union&& o) noexcept { if (this != &o) { if (!rc() || held() == nullptr) { take(o); o.k = 63; return *this; } rg_union was(std::move(*this)); take(o); o.k = 63; } return *this; }" true)
+    wr.out("  ~rg_union() { drop(); }" true)
+    wr.out("  size_t index() const noexcept { return k; }" true)
+    wr.out("  template<class T> bool is() const noexcept { return k == at<T>(); }" true)
+    wr.out("  template<class T> T& as() { if (k != at<T>()) { throw std::bad_variant_access(); } return *(T*)(void*)b; }" true)
+    wr.out("  template<class T> const T& as() const { if (k != at<T>()) { throw std::bad_variant_access(); } return *(const T*)(const void*)b; }" true)
+    wr.out("};" true)
+    wr.out("namespace std {" true)
+    wr.out("  template<class T, class... A> inline bool holds_alternative(const rg_union<A...>& v) noexcept { return v.template is<T>(); }" true)
+    wr.out("  template<class T, class... A, class = enable_if_t<(is_same<T, A>::value || ...)>> inline T& get(rg_union<A...>& v) { return v.template as<T>(); }" true)
+    wr.out("  template<class T, class... A, class = enable_if_t<(is_same<T, A>::value || ...)>> inline const T& get(const rg_union<A...>& v) { return v.template as<T>(); }" true)
+    wr.out("  template<class T, class... A, class = enable_if_t<(is_same<T, A>::value || ...)>> inline T get(rg_union<A...>&& v) { return std::move(v.template as<T>()); }" true)
+    wr.out("}" true)
+  }
+
+  ; Is every case of the union a one-word pointer or a plain scalar value?
+  fn cppUnionIsPlain:boolean (ucl:RangerAppClassDesc ctx:RangerAppWriterContext) {
+    if ((cpp_single_thread == false) || (ucl.name == "Any")) {
+      return false
+    }
+    def cnt:int 0
+    for ucl.is_union_of mn:string mni {
+      if ((ctx.isDefinedClass(mn)) == false) {
+        return false
+      }
+      def mc:RangerAppClassDesc (ctx.findClass(mn))
+      if (mc.isNormalClass()) {
+        cnt = (cnt + 1)
+        if (this.cppInHierarchy(mc ctx)) {
+          return false
+        }
+        if (mc.is_system || (cppValues.isValue(mn ctx))) {
+          return false
+        }
+      }
+    }
+    return ((cnt > 0) && (cnt < 60))
   }
 
   fn lineEnding:string () {
@@ -818,6 +1058,21 @@ class RangerCppClassWriter {
   ; JavaScript host does with the same source.
   fn cppEmitArgRef:void (wr:CodeWriter) {
     def code:string "template <class T> inline T& rg_arg_ref(T&& v) { return v; }
+"
+    def p_write:CodeWriter (wr.getTag("utilities"))
+    if ((has p_write.compiledTags code) == false) {
+      p_write.raw(code true)
+      set p_write.compiledTags code true
+    }
+  }
+
+  fn cppEmitSame:void (wr:CodeWriter) {
+    def code:string "#include <cstring>
+#include <string_view>
+#if defined(__GNUC__)
+__attribute__((always_inline))
+#endif
+inline bool rg_same(std::string_view a, std::string_view b) { return a.size() == b.size() && std::memcmp(a.data(), b.data(), b.size()) == 0; }
 "
     def p_write:CodeWriter (wr.getTag("utilities"))
     if ((has p_write.compiledTags code) == false) {
@@ -2166,7 +2421,7 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
       }
       if ((array_length node.children) > 2) {
         def initNode:CodeNode (node.getThird())
-        if initNode.hasNewOper {
+        if (initNode.hasNewOper || initNode.cpp_moved_here) {
           useCppRef = false
         }
         if initNode.hasFnCall {
@@ -2201,7 +2456,7 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
       }
       wr.out(" " false)
       wr.out(p.compiledName false)
-      if ((array_length node.children) > 2) {
+      if (((array_length node.children) > 2) && ((this.cppIsFilledLater(node)) == false)) {
         wr.out(" = " false)
         ctx.setInExpr()
         def value:CodeNode (node.getThird())
@@ -2709,15 +2964,22 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
       }
       svI = (svI + 1)
     }
-    wr.out("(std::string_view(" false)
+    ; the length is known where this is inlined, so the bytes are compared in
+    ; place: std::string_view's own == calls memcmp for one character
+    this.cppEmitSame(wr)
+    wr.out("(" false)
+    if (cmd == "!=") {
+      wr.out("!" false)
+    }
+    wr.out("rg_same(std::string_view(" false)
     ctx.setInExpr()
     this.WalkNode(exprN ctx wr)
     ctx.unsetInExpr()
     ; EncodeString alone leaves ??= intact; escape trigraphs so Apple
     ; clang does not warn (-Wtrigraphs). Length is still svLen bytes.
     def svEsc:string (this.escapeCppTrigraphs((this.EncodeString(litN ctx wr))))
-    wr.out((((") " + cmd) + " std::string_view(\"") + svEsc) false)
-    wr.out((("\", " + svLen) + "))") false)
+    wr.out(("), std::string_view(\"" + svEsc) false)
+    wr.out((("\", " + svLen) + ")))") false)
     return true
   }
 
@@ -2725,6 +2987,22 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
 
     def fc:CodeNode (node.getFirst())
     def cmd:string fc.vref
+
+    if ((cmd == "push") || (cmd == "pushString")) {
+      if cpp_single_thread {
+        wr.out("rg_push(" false)
+        this.cppWriteOperand((node.getSecond()) ctx wr)
+        wr.out(", " false)
+        this.cppWriteOperand((node.getThird()) ctx wr)
+        wr.out(");" true)
+        return
+      }
+      this.cppWriteOperand((node.getSecond()) ctx wr)
+      wr.out(".push_back( " false)
+      this.cppWriteOperand((node.getThird()) ctx wr)
+      wr.out("  );" true)
+      return
+    }
 
     ; an index loop, or a range-`for` when that is safe
     if (cmd == "for") {
@@ -4291,7 +4569,11 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
         }
 
         ; TODO: implement system class unions too...
-        wr.out("typedef std::variant<" false)
+        if (this.cppUnionIsPlain(item ctx)) {
+          wr.out("typedef rg_union<" false)
+        } {
+          wr.out("typedef std::variant<" false)
+        }
         wr.indent(1)
           def cnt 0
           item.is_union_of.forEach({
@@ -4644,9 +4926,19 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
       ; base has to be complete before the class that derives from it
       wr.createTag("c++TraitDefs")
       strConstWr = (wr.createTag("c++StringConsts"))
-      ; a @(copy) value class holds only scalars, and another class may hold
-      ; it by value: it is defined before them all
-      wr.createTag("c++CopyHeader")
+      ; a @(copy) value class may be held by value: it is defined before the
+      ; classes that hold it, and after those it holds
+      def byValue:[string:boolean]
+      def rootCtx:RangerAppWriterContext (ctx.getRoot())
+      for rootCtx.definedClasses vcl:RangerAppClassDesc vci {
+        if (this.cppIsValueClass(vcl ctx)) {
+          set byValue vcl.name true
+        }
+      }
+      def order:[string] (cppValues.definitionOrder(byValue ctx))
+      for order vn:string vni {
+        wr.createTag(("c++Copy_" + vn))
+      }
       wr.createTag("c++Header")
       wr.out("" true)
 
@@ -4667,8 +4959,8 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
     }
     def classWriter:CodeWriter (orig_wr.getTag("c++ClassDefs"))
     def headerWriter:CodeWriter (orig_wr.getTag("c++Header"))
-    if (cl.is_copy && (this.cppIsValueClass((unwrap cl) ctx))) {
-      headerWriter = (orig_wr.getTag("c++CopyHeader"))
+    if (orig_wr.hasTag(("c++Copy_" + cl.name))) {
+      headerWriter = (orig_wr.getTag(("c++Copy_" + cl.name)))
     }
     def projectName:string "project"
 
@@ -4747,6 +5039,9 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
         ; `Err` or an `Ok` about to be filled needs no object made for it
         if ((startsWith cl.name "RsRes_") && (pvar.name == "v") && valueNode.expression) {
           skipDefaultInit = true
+        }
+        if (skipDefaultInit == false) {
+          skipDefaultInit = (this.cppConstructorSets((unwrap cl) pvar.name))
         }
         if (skipDefaultInit == false) {
           wr.out((("this->" + pvar.compiledName) + " = ") false)
