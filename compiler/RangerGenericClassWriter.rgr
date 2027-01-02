@@ -541,6 +541,10 @@ class RangerGenericClassWriter {
   ; Text a target writes around the value of an operator inside an
   ; expression; "" (the default) writes nothing. The suffix is asked only
   ; when the prefix was not empty.
+  ; true when the target wrote the operator call itself
+  fn writeOperatorOverride:boolean (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
+    return false
+  }
   fn operatorValuePrefix:string (node:CodeNode ctx:RangerAppWriterContext) {
     return ""
   }
@@ -804,6 +808,76 @@ class RangerGenericClassWriter {
     }
     return ((first >= (ccode "0")) && (first <= (ccode "9")))
   }
+  ; The text of an integer literal for a target. The parser keeps the text of a
+  ; literal longer than 15 digits in string_value, because a compiler running on
+  ; JavaScript reads the number as a double and would round it (9007199254740993
+  ; became ...992). Past 32 bits C++ and Java need a 64-bit literal; past 2^53
+  ; JavaScript writes a BigInt, which the i64 operators take (see Lang.rgr).
+  ; a > b for two digit strings of the same length
+  fn digitsAbove:boolean (a:string b:string) {
+    def i:int 0
+    def n:int (strlen a)
+    while (i < n) {
+      def x:int (charAt a i)
+      def y:int (charAt b i)
+      if (x != y) {
+        return (x > y)
+      }
+      i = i + 1
+    }
+    return false
+  }
+  fn intLiteralText:string (node:CodeNode lang:string) {
+    def t:string ("" + node.int_value)
+    def sv:string node.string_value
+    def n:int (strlen sv)
+    if (n > 15) {
+      def ok:boolean true
+      def i:int 0
+      while (i < n) {
+        def c:int (charAt sv i)
+        if ((c < 48) || (c > 57)) {
+          if ((i > 0) || ((c != 45) && (c != 43))) {
+            ok = false
+          }
+        }
+        i = i + 1
+      }
+      if ok {
+        t = sv
+        if ((charAt t 0) == 43) {
+          t = (substring t 1 n)
+        }
+      }
+    }
+    def neg:boolean ((charAt t 0) == 45)
+    def digits:string t
+    if neg {
+      digits = (substring t 1 (strlen t))
+    }
+    def dn:int (strlen digits)
+    def big32:boolean ((dn > 10) || ((dn == 10) && (this.digitsAbove(digits "2147483647"))))
+    def big53:boolean ((dn > 16) || ((dn == 16) && (this.digitsAbove(digits "9007199254740991"))))
+    def isMin:boolean (t == "-9223372036854775808")
+    if ((lang == "cpp") && big32) {
+      if isMin {
+        return "(-9223372036854775807LL - 1)"
+      }
+      return (t + "LL")
+    }
+    if ((lang == "java7") || (lang == "java")) {
+      if big32 {
+        return (t + "L")
+      }
+    }
+    if ((lang == "es6") && big53) {
+      return (t + "n")
+    }
+    if ((lang == "php") && isMin) {
+      return "PHP_INT_MIN"
+    }
+    return t
+  }
   fn WriteScalarValue:void (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
     switch node.value_type {
       case RangerNodeType.Double {
@@ -819,7 +893,7 @@ class RangerGenericClassWriter {
         wr.outMapped((("\"" + s) + "\"") node false "")
       }
       case RangerNodeType.Integer {
-        wr.outMapped(("" + node.int_value) node false "")
+        wr.outMapped((this.intLiteralText(node (ctx.getTargetLang()))) node false "")
       }
       case RangerNodeType.Boolean {
         if node.boolean_value {

@@ -409,7 +409,7 @@ class RangerRustClassWriter {
         }
       }
       case RangerNodeType.Integer {
-        wr.out(("" + node.int_value) false)
+        wr.out((this.intLiteralText(node "rust")) false)
       }
       case RangerNodeType.Boolean {
         if node.boolean_value {

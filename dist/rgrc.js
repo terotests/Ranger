@@ -4438,10 +4438,10 @@ class RangerAppClassDesc  extends RangerAppParamDesc {
         if ( defValue.value_type == 4 ) {
           vDef.type_name = "string";
         }
-        if ( defValue.value_type == 3 ) {
+        if ( defValue.value_type == 3 && false == TTypeRegistry.isIntAlias(vDef.type_name) ) {
           vDef.type_name = "int";
         }
-        if ( defValue.value_type == 2 ) {
+        if ( defValue.value_type == 2 && false == TTypeRegistry.isFloatAlias(vDef.type_name) ) {
           vDef.type_name = "double";
         }
         if ( defValue.value_type == 5 ) {
@@ -6559,6 +6559,7 @@ TTypeRegistry.scalarPrimitiveNames = function() {
   names.push("u16");
   names.push("u32");
   names.push("i32");
+  names.push("i64");
   names.push("f32");
   return names;
 };
@@ -6573,6 +6574,9 @@ TTypeRegistry.isIntAlias = function(typeName) {
     return true;
   }
   if ( typeName == "i32" ) {
+    return true;
+  }
+  if ( typeName == "i64" ) {
     return true;
   }
   return false;
@@ -6626,6 +6630,9 @@ TTypeRegistry.isScalarPrimitive = function(typeName) {
     return true;
   }
   if ( typeName == "i32" ) {
+    return true;
+  }
+  if ( typeName == "i64" ) {
     return true;
   }
   if ( typeName == "f32" ) {
@@ -6763,6 +6770,9 @@ TTypeRegistry.targetTypeString = function(lang, typeName) {
     }
     if ( typeName == "i32" ) {
       return "int32";
+    }
+    if ( typeName == "i64" ) {
+      return "int64";
     }
     if ( typeName == "f32" ) {
       return "float32";
@@ -11810,6 +11820,9 @@ class RangerLispParser  {
               sp,
               ep
             )) ) ? undefined : parseInt(r_cb_dec.slice(s, sp, ep)));
+            if ( ep - sp > 15 ) {
+              new_num_node.string_value = r_cb_dec.slice(s, sp, ep);
+            }
           }
           this.insert_node(new_num_node);
           continue;
@@ -19071,7 +19084,7 @@ class RangerFlowParser  {
         for ( const it of items.children) {
           const itemCopy = it.copy();
           this.WalkNode(itemCopy, ctx, wr);
-          if ( itemCopy.eval_type_name != sc.type_name ) {
+          if ( TTypeRegistry.canonicalScalar(itemCopy.eval_type_name) != TTypeRegistry.canonicalScalar(sc.type_name) ) {
             if ( b_union ) {
               if ( union_types.indexOf(itemCopy.eval_type_name) >= 0 ) {
               } else {
@@ -20120,6 +20133,27 @@ class RangerFlowParser  {
       inCtx.setFlowNarrowed(name, 1);
     }
   };
+  keepI64Result (callArgs) {
+    if ( callArgs.eval_type_name != "int" ) {
+      return;
+    }
+    if ( callArgs.children.length < 2 ) {
+      return;
+    }
+    const op = callArgs.getFirst().vref;
+    if ( (((((op != "+" && op != "-") && op != "*") && op != "idiv") && op != "%") && op != "rs_div") && op != "rs_rem" ) {
+      return;
+    }
+    let i = 1;
+    while (i < callArgs.children.length) {
+      const ch = callArgs.children[i];
+      if ( ch.eval_type_name == "i64" ) {
+        callArgs.eval_type_name = "i64";
+        return;
+      }
+      i = i + 1;
+    };
+  };
   stdParamMatch (callArgs, inCtx, wr, require_all_match) {
     this.stdCommands = inCtx.getStdCommands();
     const callFnName = callArgs.getFirst();
@@ -20878,6 +20912,7 @@ class RangerFlowParser  {
               ctx,
               wr
             );
+            this.keepI64Result(callArgs);
           }
           if ( has_eval_ctx ) {
             const tmpCtx_3 = ctx;
@@ -23921,10 +23956,10 @@ class RangerFlowParser  {
         if ( defaultValue.value_type == 4 ) {
           vDef.type_name = "string";
         }
-        if ( defaultValue.value_type == 3 ) {
+        if ( defaultValue.value_type == 3 && false == TTypeRegistry.isIntAlias(vDef.type_name) ) {
           vDef.type_name = "int";
         }
-        if ( defaultValue.value_type == 2 ) {
+        if ( defaultValue.value_type == 2 && false == TTypeRegistry.isFloatAlias(vDef.type_name) ) {
           vDef.type_name = "double";
         }
         if ( defaultValue.value_type == 5 ) {
@@ -25150,7 +25185,7 @@ class RangerFlowParser  {
       return false;
     }
     if ( ((n1.eval_type != 0 && n2.eval_type != 0) && n1.eval_type_name.length > 0) && n2.eval_type_name.length > 0 ) {
-      if ( n1.eval_type_name == n2.eval_type_name ) {
+      if ( TTypeRegistry.canonicalScalar(n1.eval_type_name) == TTypeRegistry.canonicalScalar(n2.eval_type_name) ) {
       } else {
         let b_ok = false;
         if ( ctx.isEnumDefined(n1.eval_type_name) && n2.eval_type_name == "int" ) {
@@ -29582,6 +29617,9 @@ class RangerGenericClassWriter  {
   opWritesOwnParens (opName, node, ctx) {
     return false;
   };
+  writeOperatorOverride (node, ctx, wr) {
+    return false;
+  };
   operatorValuePrefix (node, ctx) {
     return "";
   };
@@ -29788,6 +29826,70 @@ class RangerGenericClassWriter  {
     }
     return first >= (48) && first <= (57);
   };
+  digitsAbove (a, b) {
+    let i = 0;
+    const n = a.length;
+    while (i < n) {
+      const x = a.charCodeAt(i );
+      const y = b.charCodeAt(i );
+      if ( x != y ) {
+        return x > y;
+      }
+      i = i + 1;
+    };
+    return false;
+  };
+  intLiteralText (node, lang) {
+    let t = "" + node.int_value;
+    const sv = node.string_value;
+    const n = sv.length;
+    if ( n > 15 ) {
+      let ok = true;
+      let i = 0;
+      while (i < n) {
+        const c = sv.charCodeAt(i );
+        if ( c < 48 || c > 57 ) {
+          if ( i > 0 || c != 45 && c != 43 ) {
+            ok = false;
+          }
+        }
+        i = i + 1;
+      };
+      if ( ok ) {
+        t = sv;
+        if ( t.charCodeAt(0 ) == 43 ) {
+          t = t.substring(1, n );
+        }
+      }
+    }
+    const neg = t.charCodeAt(0 ) == 45;
+    let digits = t;
+    if ( neg ) {
+      digits = t.substring(1, t.length );
+    }
+    const dn = digits.length;
+    const big32 = dn > 10 || dn == 10 && this.digitsAbove(digits, "2147483647");
+    const big53 = dn > 16 || dn == 16 && this.digitsAbove(digits, "9007199254740991");
+    const isMin = t == "-9223372036854775808";
+    if ( lang == "cpp" && big32 ) {
+      if ( isMin ) {
+        return "(-9223372036854775807LL - 1)";
+      }
+      return t + "LL";
+    }
+    if ( lang == "java7" || lang == "java" ) {
+      if ( big32 ) {
+        return t + "L";
+      }
+    }
+    if ( lang == "es6" && big53 ) {
+      return t + "n";
+    }
+    if ( lang == "php" && isMin ) {
+      return "PHP_INT_MIN";
+    }
+    return t;
+  };
   WriteScalarValue (node, ctx, wr) {
     switch (node.value_type ) { 
       case 2 : 
@@ -29803,7 +29905,12 @@ class RangerGenericClassWriter  {
         wr.outMapped(("\"" + s) + "\"", node, false, "");
         break;
       case 3 : 
-        wr.outMapped("" + node.int_value, node, false, "");
+        wr.outMapped(
+          this.intLiteralText(node, operatorsOf_15.getTargetLang_16(ctx)),
+          node,
+          false,
+          ""
+        );
         break;
       case 5 : 
         if ( node.boolean_value ) {
@@ -31044,6 +31151,8 @@ class RangerJava7ClassWriter  extends RangerGenericClassWriter {
     switch (type_string ) { 
       case "int" : 
         return "Integer";
+      case "i64" : 
+        return "Long";
       case "string" : 
         return "String";
       case "charbuffer" : 
@@ -31076,6 +31185,8 @@ class RangerJava7ClassWriter  extends RangerGenericClassWriter {
     switch (type_string ) { 
       case "int" : 
         return "Integer";
+      case "i64" : 
+        return "Long";
       case "string" : 
         return "String";
       case "charbuffer" : 
@@ -31176,7 +31287,15 @@ class RangerJava7ClassWriter  extends RangerGenericClassWriter {
           }
           break;
         case 3 : 
-          wr.out("Integer", false);
+          if ( node.type_name == "i64" || node.eval_type_name == "i64" ) {
+            if ( node.hasFlag("optional") ) {
+              wr.out("Long", false);
+            } else {
+              wr.out("long", false);
+            }
+          } else {
+            wr.out("Integer", false);
+          }
           break;
         case 2 : 
           wr.out("Double", false);
@@ -31284,7 +31403,15 @@ class RangerJava7ClassWriter  extends RangerGenericClassWriter {
           }
           break;
         case 3 : 
-          wr.out("Integer", false);
+          if ( node.type_name == "i64" || node.eval_type_name == "i64" ) {
+            if ( node.hasFlag("optional") ) {
+              wr.out("Long", false);
+            } else {
+              wr.out("long", false);
+            }
+          } else {
+            wr.out("Integer", false);
+          }
           break;
         case 2 : 
           wr.out("Double", false);
@@ -31536,7 +31663,7 @@ class RangerJava7ClassWriter  extends RangerGenericClassWriter {
           this.writeTypeDef(p.nameNode, ctx, wr);
           wr.out("[]{", false);
         }
-        this.WalkNode(value, ctx, wr);
+        this.javaWriteNarrowed(p.nameNode, value, ctx, wr);
         if ( p_captured_mutable ) {
           wr.out("}", false);
         }
@@ -31597,6 +31724,46 @@ class RangerJava7ClassWriter  extends RangerGenericClassWriter {
       this.writeTypeDef(arg.nameNode, ctx, wr);
       wr.out((" " + arg.compiledName) + " ", false);
     }
+  };
+  javaIntSlot (slot) {
+    if ( slot.hasFlag("optional") ) {
+      return false;
+    }
+    let tn = slot.eval_type_name;
+    if ( tn.length == 0 ) {
+      tn = slot.type_name;
+    }
+    return tn == "int";
+  };
+  javaWriteNarrowed (slot, value, ctx, wr) {
+    if ( value.eval_type_name == "i64" && this.javaIntSlot(slot) ) {
+      wr.out("((int) (long) (", false);
+      this.WalkNode(value, ctx, wr);
+      wr.out("))", false);
+      return;
+    }
+    this.WalkNode(value, ctx, wr);
+  };
+  writeOperatorOverride (node, ctx, wr) {
+    if ( node.children.length != 3 ) {
+      return false;
+    }
+    const __REGx1 = node.getFirst();
+    if ( __REGx1.vref != "=" ) {
+      return false;
+    }
+    const left = node.getSecond();
+    const right = node.getThird();
+    if ( right.eval_type_name != "i64" || false == this.javaIntSlot(left) ) {
+      return false;
+    }
+    this.WalkNode(left, ctx, wr);
+    wr.out(" = ", false);
+    ctx.setInExpr();
+    this.javaWriteNarrowed(left, right, ctx, wr);
+    ctx.unsetInExpr();
+    wr.out(";", true);
+    return true;
   };
   javaWriteOperand (arg, ctx, wr) {
     ctx.setInExpr();
@@ -36130,7 +36297,7 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
         }
         break;
       case 3 : 
-        wr.out("" + node.int_value, false);
+        wr.out(this.intLiteralText(node, "cpp"), false);
         break;
       case 5 : 
         if ( node.boolean_value ) {
@@ -36208,6 +36375,8 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
         return "uint32_t";
       case "i32" : 
         return "int32_t";
+      case "i64" : 
+        return "int64_t";
       case "f32" : 
         return "float";
       case "string" : 
@@ -36347,6 +36516,8 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
         return "uint32_t";
       case "i32" : 
         return "int32_t";
+      case "i64" : 
+        return "int64_t";
       case "f32" : 
         return "float";
       case "string" : 
@@ -36472,6 +36643,9 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
         break;
       case 3 : 
         let intCppType = "int";
+        if ( TTypeRegistry.isIntAlias(node.type_name) ) {
+          t_name = node.type_name;
+        }
         if ( t_name == "u8" ) {
           intCppType = "uint8_t";
         }
@@ -36483,6 +36657,9 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
         }
         if ( t_name == "i32" ) {
           intCppType = "int32_t";
+        }
+        if ( t_name == "i64" ) {
+          intCppType = "int64_t";
         }
         if ( intCppType != "int" ) {
           wr.addImport("<cstdint>");
@@ -40179,7 +40356,7 @@ class RangerRustClassWriter  extends RangerGenericClassWriter {
         }
         break;
       case 3 : 
-        wr.out("" + node.int_value, false);
+        wr.out(this.intLiteralText(node, "rust"), false);
         break;
       case 5 : 
         if ( node.boolean_value ) {
@@ -58218,7 +58395,7 @@ class RangerGolangClassWriter  extends RangerGenericClassWriter {
         wr.out(("\"" + s) + "\"", false);
         break;
       case 3 : 
-        wr.out(("int64(" + node.int_value) + ")", false);
+        wr.out(("int64(" + this.intLiteralText(node, "go")) + ")", false);
         break;
       case 5 : 
         if ( node.boolean_value ) {
@@ -58329,6 +58506,8 @@ class RangerGolangClassWriter  extends RangerGenericClassWriter {
     switch (type_string ) { 
       case "int" : 
         return "int64";
+      case "i64" : 
+        return "int64";
       case "string" : 
         return "string";
       case "boolean" : 
@@ -58362,6 +58541,8 @@ class RangerGolangClassWriter  extends RangerGenericClassWriter {
     }
     switch (type_string ) { 
       case "int" : 
+        return "int64";
+      case "i64" : 
         return "int64";
       case "string" : 
         return "string";
@@ -60977,7 +61158,7 @@ class RangerPHPClassWriter  extends RangerGenericClassWriter {
         wr.out(("\"" + s) + "\"", false);
         break;
       case 3 : 
-        wr.out("" + node.int_value, false);
+        wr.out(this.intLiteralText(node, "php"), false);
         break;
       case 5 : 
         if ( node.boolean_value ) {
@@ -61949,7 +62130,7 @@ class RangerPythonClassWriter  extends RangerGenericClassWriter {
         wr.out(("\"" + s) + "\"", false);
         break;
       case 3 : 
-        wr.out("" + node.int_value, false);
+        wr.out(this.intLiteralText(node, "python"), false);
         break;
       case 5 : 
         if ( node.boolean_value ) {
@@ -63236,6 +63417,56 @@ class RangerJavaScriptClassWriter  extends RangerGenericClassWriter {
       wr.indent(-1);
       wr.out("}", true);
     }
+  };
+  writeOperatorOverride (node, ctx, wr) {
+    if ( node.eval_type_name != "i64" ) {
+      return false;
+    }
+    const n = node.children.length;
+    const op = node.getFirst().vref;
+    let name = "";
+    if ( n == 3 ) {
+      if ( op == "+" ) {
+        name = "add";
+      }
+      if ( op == "-" ) {
+        name = "sub";
+      }
+      if ( op == "*" ) {
+        name = "mul";
+      }
+      if ( op == "idiv" || op == "rs_div" ) {
+        name = "div";
+      }
+      if ( op == "rs_rem" ) {
+        name = "mod";
+      }
+      if ( op == "%" ) {
+        name = "mod";
+      }
+    }
+    if ( n == 2 && op == "-" ) {
+      name = "neg";
+    }
+    if ( name.length == 0 ) {
+      return false;
+    }
+    this.compiler.createPolyfill(
+      "utilities",
+      "function rg_i64_n(r) { r = BigInt.asIntN(64, r); return (r >= -9007199254740991n && r <= 9007199254740991n) ? Number(r) : r; }\nfunction rg_i64_add(a, b) { if (typeof a === 'number' && typeof b === 'number') { const r = a + b; if (Number.isSafeInteger(r)) { return r; } } return rg_i64_n(BigInt(a) + BigInt(b)); }\nfunction rg_i64_sub(a, b) { if (typeof a === 'number' && typeof b === 'number') { const r = a - b; if (Number.isSafeInteger(r)) { return r; } } return rg_i64_n(BigInt(a) - BigInt(b)); }\nfunction rg_i64_mul(a, b) { if (typeof a === 'number' && typeof b === 'number') { const r = a * b; if (Number.isSafeInteger(r)) { return r === 0 ? 0 : r; } } return rg_i64_n(BigInt(a) * BigInt(b)); }\nfunction rg_i64_div(a, b) { if (typeof a === 'number' && typeof b === 'number') { const r = Math.trunc(a / b); return r === 0 ? 0 : r; } return rg_i64_n(BigInt(a) / BigInt(b)); }\nfunction rg_i64_mod(a, b) { if (typeof a === 'number' && typeof b === 'number') { const r = a % b; return r === 0 ? 0 : r; } return rg_i64_n(BigInt(a) % BigInt(b)); }\nfunction rg_i64_neg(a) { if (typeof a === 'number') { return a === 0 ? 0 : -a; } return rg_i64_n(-a); }\n",
+      ctx,
+      wr
+    );
+    wr.out(("rg_i64_" + name) + "(", false);
+    ctx.setInExpr();
+    this.WalkNode(node.getSecond(), ctx, wr);
+    if ( n == 3 ) {
+      wr.out(", ", false);
+      this.WalkNode(node.getThird(), ctx, wr);
+    }
+    ctx.unsetInExpr();
+    wr.out(")", false);
+    return true;
   };
   CustomOperator (node, ctx, wr) {
     const fc = node.getFirst();
@@ -80706,6 +80937,10 @@ class LiveCompiler  {
     }
     if ( node.children.length > 0 ) {
       if ( node.has_operator ) {
+        if ( this.langWriter.writeOperatorOverride(node, ctx, wr) ) {
+          this.finishWalkNode(wr);
+          return;
+        }
         const op = ctx.findOperator(node);
         const fc = op.getFirst();
         const tplImpl = this.findOpTemplate(op, node, ctx, wr);
@@ -97867,6 +98102,11 @@ class RsRgrScan  {
       it.name = "i64";
       return it;
     }
+    if ( t == "i64" ) {
+      const it64 = RsType.mk("int");
+      it64.name = "long";
+      return it64;
+    }
     if ( t == "double" ) {
       return RsType.mk("double");
     }
@@ -100205,7 +100445,7 @@ class RustLower  {
       const bound2 = ( Object.prototype.hasOwnProperty.call(this.genericEnv, name) ? this.genericEnv[name] : undefined );
       return bound2.copy();
     }
-    if ( (((((((((((name == "i8" || name == "i16") || name == "i32") || name == "i64") || name == "i128") || name == "isize") || name == "u8") || name == "u16") || name == "u32") || name == "u64") || name == "u128") || name == "usize") || name == "int" ) {
+    if ( ((((((((((((name == "i8" || name == "i16") || name == "i32") || name == "i64") || name == "i128") || name == "isize") || name == "u8") || name == "u16") || name == "u32") || name == "u64") || name == "u128") || name == "usize") || name == "int") || name == "long" ) {
       const it = RsType.mk("int");
       it.name = name;
       return it;
@@ -100321,6 +100561,9 @@ class RustLower  {
   rtype (t) {
     const k = t.kind;
     if ( k == "int" ) {
+      if ( t.name == "long" ) {
+        return "i64";
+      }
       return "int";
     }
     if ( k == "double" ) {

@@ -4058,7 +4058,8 @@ class RangerFlowParser {
         for items.children it:CodeNode i {
           def itemCopy (it.copy())
           this.WalkNode( itemCopy ctx wr )
-          if( itemCopy.eval_type_name != sc.type_name ) {
+          ; a fixed-width alias (`[] _:i64 (1 2)`) takes literals of its canonical type
+          if( (TTypeRegistry.canonicalScalar(itemCopy.eval_type_name)) != (TTypeRegistry.canonicalScalar(sc.type_name)) ) {
             if( b_union ) {
               if( (indexOf union_types itemCopy.eval_type_name) >= 0 ) {
                 ; OK 

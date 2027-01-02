@@ -201,7 +201,7 @@ class RangerPythonClassWriter {
         wr.out((("\"" + s) + "\"") , false)
       }
       case RangerNodeType.Integer {
-        wr.out(("" + node.int_value) , false)
+        wr.out((this.intLiteralText(node "python")) , false)
       }
       case RangerNodeType.Boolean {
         if node.boolean_value {

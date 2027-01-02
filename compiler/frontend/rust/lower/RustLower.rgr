@@ -2526,7 +2526,7 @@ class RustLower {
       def bound2:RsType (unwrap (get genericEnv name))
       return (bound2.copy())
     }
-    if ((name == "i8") || (name == "i16") || (name == "i32") || (name == "i64") || (name == "i128") || (name == "isize") || (name == "u8") || (name == "u16") || (name == "u32") || (name == "u64") || (name == "u128") || (name == "usize") || (name == "int")) {
+    if ((name == "i8") || (name == "i16") || (name == "i32") || (name == "i64") || (name == "i128") || (name == "isize") || (name == "u8") || (name == "u16") || (name == "u32") || (name == "u64") || (name == "u128") || (name == "usize") || (name == "int") || (name == "long")) {
       def it:RsType (RsType.mk("int"))
       it.name = name
       return it
@@ -2646,6 +2646,12 @@ class RustLower {
   fn rtype:string (t:RsType) {
     def k:string t.kind
     if (k == "int") {
+      ; the prelude's `long` is Ranger's i64: exact 64 bits on every target
+      ; (int is 32 bits in C++ and Java and a double in JavaScript). Rust's own
+      ; i64, usize and the rest stay int.
+      if (t.name == "long") {
+        return "i64"
+      }
       return "int"
     }
     if (k == "double") {

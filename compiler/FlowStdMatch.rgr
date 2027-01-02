@@ -307,6 +307,31 @@ extension RangerFlowParser {
     }
   }
 
+  ; i64 is an alias of int for matching, so `a + 1` with an i64 `a` matches the
+  ; int operator and would come out as an int. The arithmetic operators keep the
+  ; i64: C++ and Java must store the result in 64 bits, and JavaScript computes
+  ; it with the exact i64 helpers (see the es6 writer).
+  fn keepI64Result:void (callArgs:CodeNode) {
+    if (callArgs.eval_type_name != "int") {
+      return
+    }
+    if ((size callArgs.children) < 2) {
+      return
+    }
+    def op:string (callArgs.getFirst()).vref
+    if ((op != "+") && (op != "-") && (op != "*") && (op != "idiv") && (op != "%") && (op != "rs_div") && (op != "rs_rem")) {
+      return
+    }
+    def i:int 1
+    while (i < (size callArgs.children)) {
+      def ch:CodeNode (at callArgs.children i)
+      if (ch.eval_type_name == "i64") {
+        callArgs.eval_type_name = "i64"
+        return
+      }
+      i = i + 1
+    }
+  }
   fn stdParamMatch:boolean (callArgs@(lives):CodeNode inCtx:RangerAppWriterContext wr:CodeWriter require_all_match:boolean) {
     stdCommands = (inCtx.getStdCommands())
     def callFnName:CodeNode (callArgs.getFirst())
@@ -1219,6 +1244,7 @@ extension RangerFlowParser {
           if ((nameNode.hasFlag("returns")) == false) {
             match.setRvBasedOn(nameNode callArgs)
             callArgs.evalTypeClass = (TFactory.new_def_signature( nameNode ctx wr ))
+            this.keepI64Result(callArgs)
           }
           if has_eval_ctx {
             def tmpCtx@(lives) ctx

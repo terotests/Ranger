@@ -229,7 +229,7 @@ class RangerGolangClassWriter {
         wr.out((("\"" + s) + "\"") false)
       }
       case RangerNodeType.Integer {
-        wr.out(("int64(" + node.int_value+")") false)
+        wr.out(("int64(" + (this.intLiteralText(node "go")) + ")") false)
       }
       case RangerNodeType.Boolean {
         if node.boolean_value {
@@ -361,6 +361,9 @@ class RangerGolangClassWriter {
       case "int" {
         return "int64"
       }
+      case "i64" {
+        return "int64"
+      }
       case "string" {
         return "string"
       }
@@ -407,6 +410,9 @@ class RangerGolangClassWriter {
     }
     switch type_string {
       case "int" {
+        return "int64"
+      }
+      case "i64" {
         return "int64"
       }
       case "string" {

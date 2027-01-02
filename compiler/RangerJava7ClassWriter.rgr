@@ -521,6 +521,9 @@ public class RgJson {
       case "int" {
         return "Integer"
       }
+      case "i64" {
+        return "Long"
+      }
       case "string" {
         return "String"
       }
@@ -565,6 +568,9 @@ public class RgJson {
     switch type_string {
       case "int" {
         return "Integer"
+      }
+      case "i64" {
+        return "Long"
       }
       case "string" {
         return "String"
@@ -695,7 +701,17 @@ public class RgJson {
           }
         }
         case RangerNodeType.Integer {
-          wr.out("Integer" false)
+          ; i64 is a primitive long, so that an int widens into it (Long would
+          ; not take an Integer) and == compares values; Long when it may be null
+          if ((node.type_name == "i64") || (node.eval_type_name == "i64")) {
+            if (node.hasFlag("optional")) {
+              wr.out("Long" false)
+            } {
+              wr.out("long" false)
+            }
+          } {
+            wr.out("Integer" false)
+          }
         }
         case RangerNodeType.Double {
           wr.out("Double" false)
@@ -801,7 +817,17 @@ public class RgJson {
           }
         }
         case RangerNodeType.Integer {
-          wr.out("Integer" false)
+          ; i64 is a primitive long, so that an int widens into it (Long would
+          ; not take an Integer) and == compares values; Long when it may be null
+          if ((node.type_name == "i64") || (node.eval_type_name == "i64")) {
+            if (node.hasFlag("optional")) {
+              wr.out("Long" false)
+            } {
+              wr.out("long" false)
+            }
+          } {
+            wr.out("Integer" false)
+          }
         }
         case RangerNodeType.Double {
           wr.out("Double" false)
@@ -1074,7 +1100,7 @@ public class RgJson {
            wr.out("[]{" false)
         }
         
-        this.WalkNode(value ctx wr)
+        this.javaWriteNarrowed((unwrap p.nameNode) value ctx wr)
         if(p_captured_mutable) {
           wr.out("}" false)
         }
@@ -1155,6 +1181,47 @@ public class RgJson {
   ; (ForLoopShape): the enhanced form takes one Iterator for the whole loop, so
   ; a body that adds to the list gets a ConcurrentModificationException where
   ; the index form simply saw the growth.
+  ; An i64 is a Java long and an int an Integer: Ranger lets an i64 stand where
+  ; an int is expected, and Java needs the narrowing written out.
+  fn javaIntSlot:boolean (slot:CodeNode) {
+    if (slot.hasFlag("optional")) {
+      return false
+    }
+    def tn:string slot.eval_type_name
+    if ((strlen tn) == 0) {
+      tn = slot.type_name
+    }
+    return (tn == "int")
+  }
+  fn javaWriteNarrowed:void (slot:CodeNode value:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
+    if ((value.eval_type_name == "i64") && (this.javaIntSlot(slot))) {
+      wr.out("((int) (long) (" false)
+      this.WalkNode(value ctx wr)
+      wr.out("))" false)
+      return
+    }
+    this.WalkNode(value ctx wr)
+  }
+  fn writeOperatorOverride:boolean (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
+    if ((array_length node.children) != 3) {
+      return false
+    }
+    if ((node.getFirst()).vref != "=") {
+      return false
+    }
+    def left:CodeNode (node.getSecond())
+    def right:CodeNode (node.getThird())
+    if ((right.eval_type_name != "i64") || (false == (this.javaIntSlot(left)))) {
+      return false
+    }
+    this.WalkNode(left ctx wr)
+    wr.out(" = " false)
+    ctx.setInExpr()
+    this.javaWriteNarrowed(left right ctx wr)
+    ctx.unsetInExpr()
+    wr.out(";" true)
+    return true
+  }
   fn javaWriteOperand:void (arg:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
     ctx.setInExpr()
     this.WalkNode(arg ctx wr)

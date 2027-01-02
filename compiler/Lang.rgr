@@ -9575,8 +9575,8 @@ std::string join(const T& v, const std::string& delim) {
 (macro
 ("
 template<typename M, typename K>
-std::optional<int> cpp_get_map_int_value( const M & m , const K & key) {
-    std::optional<int> result;
+auto cpp_get_map_int_value( const M & m , const K & key) {
+    std::optional<std::decay_t<decltype(m.find(key)->second)>> result;
     auto it = m.find(key);
     if (it != m.end()) {
         result = it->second;

@@ -704,10 +704,11 @@ Tests if the `class name` is either
         if(defValue.value_type == RangerNodeType.String) {
           vDef.type_name = "string"
         }
-        if(defValue.value_type == RangerNodeType.Integer) {
+        ; a fixed-width alias keeps its name: `def v:i64 0` is an i64 field
+        if((defValue.value_type == RangerNodeType.Integer) && (false == (TTypeRegistry.isIntAlias(vDef.type_name)))) {
           vDef.type_name = "int"
         }
-        if(defValue.value_type == RangerNodeType.Double) {
+        if((defValue.value_type == RangerNodeType.Double) && (false == (TTypeRegistry.isFloatAlias(vDef.type_name)))) {
           vDef.type_name = "double"
         }
         if(defValue.value_type == RangerNodeType.Boolean) {
