@@ -39968,6 +39968,7 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
         wr.addImport("<string_view>");
         wr.addImport("<vector>");
         wr.addImport("<cstring>");
+        wr.addImport("<cstdint>");
         wr.addImport("<stdexcept>");
         wr.out("// String hashing for the map below. std::hash<std::string> is", true);
         wr.out("// _Hash_bytes, an out-of-line MurmurHash in libstdc++ that costs a call", true);

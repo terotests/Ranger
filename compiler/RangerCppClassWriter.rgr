@@ -4750,6 +4750,9 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
         wr.addImport("<string_view>")
         wr.addImport("<vector>")
         wr.addImport("<cstring>")
+        ; int32_t and uint32_t of the index; newer libstdc++ headers no longer
+        ; bring them along
+        wr.addImport("<cstdint>")
         ; `rg_ordered_map::at` throws std::out_of_range, and nothing else here
         ; guarantees the header. A program with a `main` pulls it in through the
         ; iostream chain and never notices; a MODULE compiled for a host shell to

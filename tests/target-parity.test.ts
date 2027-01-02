@@ -186,7 +186,14 @@ describe("no copies the program did not ask for", () => {
   });
 
   it("C++: a class with an i64 field is a value too", () => {
-    expect(fs.readFileSync(write("wide_cell.rgr", "cpp"), "utf8")).toContain("std::vector<Cell> row;");
+    const code = fs.readFileSync(write("wide_cell.rgr", "cpp"), "utf8");
+    expect(code).toContain("std::vector<Cell> row;");
+  });
+
+  it("C++: a program with a map includes <cstdint>, which its index needs", () => {
+    const code = fs.readFileSync(write("equal.rgr", "cpp"), "utf8");
+    expect(code).toContain("class rg_ordered_map");
+    expect(code).toMatch(/#include\s+<cstdint>/);
   });
 
   it("C++: an unchanging small class is a value, read in place and moved", () => {
