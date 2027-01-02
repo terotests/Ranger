@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.3.3]
+
 ### Changed
 
 - **C++: fewer objects made for nothing.** A SQL engine written as `.rs` loads
