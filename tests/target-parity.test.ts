@@ -105,6 +105,12 @@ const CASES: [string, string[], string][] = [
     "kept over every turn of the loop",
     "ring",
   ].join("\n") + "\n"],
+  // a small unchanging class with an i64 field; keys that differ at the end
+  ["wide_cell.rgr", ["rust", "go", "cpp", "php", "python"], [
+    "9000000000 9000000001",
+    "a text longer than the small string buffer",
+    "4568493 3000",
+  ].join("\n") + "\n"],
   // `Result`, enums and `?`: C++ hands the values on without copying them
   ["results.rs", ["go", "cpp", "php", "python"], [
     "ok -",
@@ -159,7 +165,7 @@ describe("one program, the same answer on every target", () => {
 
   // rg_rc, the pointer of -cpp-single-thread; needs libstdc++
   const LIBSTDCXX = spawnSync("g++", ["-E", "-x", "c++", "-"], { input: "#include <memory>\n#ifndef __GLIBCXX__\n#error\n#endif\n" }).status === 0;
-  for (const src of ["pointers.rgr", "frozen.rgr", "copies.rgr", "taken.rgr", "results.rs"]) {
+  for (const src of ["pointers.rgr", "frozen.rgr", "copies.rgr", "taken.rgr", "wide_cell.rgr", "results.rs"]) {
     it.skipIf(!LIBSTDCXX)(`${src}: cpp -cpp-single-thread -native-fast-alloc`, () => {
       const expected = CASES.find((c) => c[0] === src)![2];
       expect(printed(src, "cpp", ["-cpp-single-thread", "-native-fast-alloc"])).toBe(expected);
@@ -177,6 +183,10 @@ describe("no copies the program did not ask for", () => {
     const code = fs.readFileSync(write("copies.rgr", "cpp"), "utf8");
     expect(code).toMatch(/Ev::eval\( int depth , const std::shared_ptr<Env>& env \)/);
     expect(code).toContain('std::string_view("a_rather_long_keyword_one", 25)');
+  });
+
+  it("C++: a class with an i64 field is a value too", () => {
+    expect(fs.readFileSync(write("wide_cell.rgr", "cpp"), "utf8")).toContain("std::vector<Cell> row;");
   });
 
   it("C++: an unchanging small class is a value, read in place and moved", () => {
