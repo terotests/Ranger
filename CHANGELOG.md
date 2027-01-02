@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **C++: a long `if`/`else` chain on one number jumps to its arm.** Eight or
+  more tests of the same local `int` against numbers (a Rust `match`, an
+  interpreter's dispatch) get a `switch` of `goto`s ahead of the chain
+  (`compiler/cpp/CppIntChain.rgr`). clang gave up on such a chain in a big
+  function and compared one opcode after another: CEr's interpreter loop is
+  10-25 % faster with the jump.
+- **C++ from `.rs`: `#[inline(always)]` is passed on** as `RG_INLINE`
+  (`__attribute__((always_inline))` on gcc and clang). Before, it was the
+  same plain `inline` as `#[inline]`.
+
 ### Fixed
 
 - **C++ and Rust: compiling is fast again.** The collection alias pass

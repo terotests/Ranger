@@ -4731,6 +4731,7 @@ class CodeNode  {
     is_call_args: false,
     rust_needs_preevaluate: false,
     rust_preevaluated_args: undefined,
+    cpp_arm_label: "",
     rust_use_tmpvar: "",
     rust_is_tail_return: false,
     rg_moved_here: false,
@@ -4823,6 +4824,8 @@ class CodeNode  {
   set rust_needs_preevaluate (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, false)) { return; } x = this.__x = this.__xNew(); } x.rust_needs_preevaluate = v; }
   get rust_preevaluated_args () { const x = this.__x; return x === undefined ? undefined : x.rust_preevaluated_args; }
   set rust_preevaluated_args (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, undefined)) { return; } x = this.__x = this.__xNew(); } x.rust_preevaluated_args = v; }
+  get cpp_arm_label () { const x = this.__x; return x === undefined ? "" : x.cpp_arm_label; }
+  set cpp_arm_label (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, "")) { return; } x = this.__x = this.__xNew(); } x.cpp_arm_label = v; }
   get rust_use_tmpvar () { const x = this.__x; return x === undefined ? "" : x.rust_use_tmpvar; }
   set rust_use_tmpvar (v) { let x = this.__x; if (x === undefined) { if (Object.is(v, "")) { return; } x = this.__x = this.__xNew(); } x.rust_use_tmpvar = v; }
   get rust_is_tail_return () { const x = this.__x; return x === undefined ? false : x.rust_is_tail_return; }
@@ -35606,6 +35609,127 @@ class CppReadOnlyCode  {
     return true;
   };
 }
+class CppIntChain  {
+  constructor() {
+    this.varName = "";
+    this.varNodes = [];
+    this.values = [];
+    this.owners = [];
+    this.seen = {};
+  }
+  strip (node) {
+    let n = node;
+    while (n.expression && n.children.length == 1) {
+      n = n.getFirst();
+    };
+    return n;
+  };
+  testedVar (cond, found) {
+    const c = this.strip(cond);
+    if ( c.expression == false ) {
+      return "";
+    }
+    if ( c.children.length != 3 ) {
+      return "";
+    }
+    const op = c.getFirst();
+    const a = c.children[1];
+    const b = c.children[2];
+    if ( op.vref == "||" ) {
+      const va = this.testedVar(a, found);
+      if ( va == "" ) {
+        return "";
+      }
+      const vb = this.testedVar(b, found);
+      if ( va != vb ) {
+        return "";
+      }
+      return va;
+    }
+    if ( op.vref != "==" ) {
+      return "";
+    }
+    const l = this.strip(a);
+    const r = this.strip(b);
+    if ( l.expression || r.expression ) {
+      return "";
+    }
+    if ( l.value_type != 11 || r.value_type != 3 ) {
+      return "";
+    }
+    if ( l.ns.length > 1 || l.vref.indexOf(".") >= 0 ) {
+      return "";
+    }
+    if ( l.hasParamDesc == false ) {
+      return "";
+    }
+    const pdOpt = l.paramDesc;
+    if ( (pdOpt == null) ) {
+      return "";
+    }
+    const pd = pdOpt;
+    const nnOpt = pd.nameNode;
+    if ( (nnOpt == null) ) {
+      return "";
+    }
+    const nn = nnOpt;
+    if ( nn.type_name != "int" || nn.hasFlag("optional") ) {
+      return "";
+    }
+    found.push(r.int_value);
+    if ( this.varNodes.length == 0 ) {
+      this.varNodes.push(l);
+    }
+    return l.vref;
+  };
+  read (node) {
+    let cur = node;
+    let more = true;
+    while (more) {
+      more = false;
+      const n = cur.children.length;
+      if ( n < 3 ) {
+        break;
+      }
+      const fc = cur.getFirst();
+      if ( fc.vref != "if" ) {
+        break;
+      }
+      let found = [];
+      const v = this.testedVar(cur.getSecond(), found);
+      if ( v == "" ) {
+        break;
+      }
+      if ( this.varName == "" ) {
+        this.varName = v;
+      }
+      if ( v != this.varName ) {
+        break;
+      }
+      // Loop start
+      for ( const x of found) {
+        if ( false == ( typeof(this.seen[x] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.seen, x) ) ) {
+          this.seen[x] = true;
+          this.values.push(x);
+          this.owners.push(cur);
+        }
+      }
+      if ( n < 4 ) {
+        break;
+      }
+      const els = cur.children[3];
+      if ( els.children.length != 1 ) {
+        break;
+      }
+      cur = els.children[0];
+      more = true;
+    };
+    return this.values.length >= CppIntChain.minCases();
+  };
+}
+CppIntChain.minCases = function() {
+  return 8;
+};
 class RangerCppClassWriter  extends RangerGenericClassWriter {
   constructor() {
     super()
@@ -35626,6 +35750,8 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
     this.str_ret_seen = false;
     this.str_ret_safe = true;
     this.obj_ret_memo = {};
+    this.inlineMacro = false;
+    this.armCount = 0;
   }
   cppEnumIsNative (enumName, ctx) {
     this.cppEnums.targetName = "cpp";
@@ -37697,7 +37823,77 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
       }
     }
   };
+  cppWriteInlineHint (variant, wr) {
+    if ( (variant.nameNode == null) ) {
+      return;
+    }
+    const nn = variant.nameNode;
+    if ( nn.hasFlag("inline_always") == false ) {
+      return;
+    }
+    if ( this.inlineMacro == false ) {
+      this.inlineMacro = true;
+      const u = wr.getTag("utilities");
+      u.out("#if defined(__GNUC__) || defined(__clang__)", true);
+      u.out("#define RG_INLINE __attribute__((always_inline))", true);
+      u.out("#else", true);
+      u.out("#define RG_INLINE", true);
+      u.out("#endif", true);
+    }
+    wr.out("RG_INLINE ", false);
+  };
+  cppWriteIfElse (node, ctx, wr) {
+    if ( node.cpp_arm_label == "" ) {
+      const chain = new CppIntChain();
+      if ( chain.read(node) ) {
+        wr.out("switch (", false);
+        this.cppWriteOperand(chain.varNodes[0], ctx, wr);
+        wr.out(") {", false);
+        // Loop start
+        for ( let i = 0; i < chain.values.length; i++) {
+          var x = chain.values[i];
+          const owner = chain.owners[i];
+          if ( owner.cpp_arm_label == "" ) {
+            this.armCount = this.armCount + 1;
+            owner.cpp_arm_label = "rg_arm" + this.armCount;
+          }
+          wr.out((((" case " + x) + ": goto ") + owner.cpp_arm_label) + ";", false);
+        }
+        wr.out(" default: break; }", true);
+      }
+    }
+    let label = "";
+    if ( node.cpp_arm_label != "" ) {
+      label = (" " + node.cpp_arm_label) + ":;";
+    }
+    wr.out("if ( ", false);
+    this.cppWriteOperand(node.getSecond(), ctx, wr);
+    wr.out(" ) {" + label, false);
+    wr.indent(1);
+    wr.newline();
+    const thenCtx = ctx.fork();
+    thenCtx.restartExpressionLevel();
+    this.WalkNode(node.children[2], thenCtx, wr);
+    wr.indent(-1);
+    wr.newline();
+    wr.out("}", false);
+    if ( node.children.length > 3 ) {
+      wr.out(" else {", false);
+      wr.indent(1);
+      wr.newline();
+      const elseCtx = ctx.fork();
+      elseCtx.restartExpressionLevel();
+      this.WalkNode(node.children[3], elseCtx, wr);
+      wr.indent(-1);
+      wr.out("}", false);
+    }
+    wr.newline();
+  };
   cppWriteIf (node, ctx, wr) {
+    if ( node.children.length > 3 || node.cpp_arm_label != "" ) {
+      this.cppWriteIfElse(node, ctx, wr);
+      return;
+    }
     const condition = node.getSecond();
     const body = node.children[2];
     let blockContext = ctx.fork();
@@ -39497,6 +39693,7 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
         continue;
       }
       wr.out(tplPrefix, false);
+      this.cppWriteInlineHint(variant, wr);
       this.writeReturnTypeDef(variant, ctx, wr);
       wr.out(" ", false);
       wr.out((" " + clRef) + "::", false);
@@ -39519,6 +39716,7 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
       // Loop start
       for ( const variant_1 of mVs.variants) {
         wr.out(tplPrefix, false);
+        this.cppWriteInlineHint(variant_1, wr);
         this.writeReturnTypeDef(variant_1, ctx, wr);
         wr.out(" ", false);
         wr.out((" " + clRef) + "::", false);
@@ -98295,6 +98493,15 @@ class RustLower  {
     }
     return false;
   };
+  isInlineAlways (n) {
+    // Loop start
+    for ( const a of n.attrs) {
+      if ( a.name == "inline" && a.value.indexOf("always") >= 0 ) {
+        return true;
+      }
+    }
+    return false;
+  };
   specExpr (text, at, expect) {
     const p = new RustParser(text);
     const e = p.parseExpr();
@@ -102369,6 +102576,11 @@ class RustLower  {
     }
     if ( constSelf ) {
       hflags.push("const");
+    }
+    if ( this.target == "cpp" && ((typeof(f.node) !== "undefined" && f.node != null ) ) ) {
+      if ( this.isInlineAlways(f.node) ) {
+        hflags.push("inline_always");
+      }
     }
     if ( (((fret.kind == "string" && fret.isRef) && kw == "fn") && f.fromTrait == "") && false == isFmt ) {
       hflags.push("ref_return");

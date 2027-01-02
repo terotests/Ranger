@@ -94,6 +94,24 @@ const CASES: [string, string[], string][] = [
     "sa value that does not fit in place 2 / a value that does not fit in place 2",
     "3",
   ].join("\n") + "\n"],
+  // a long if/else chain on one number: C++ jumps to the arm
+  ["int_chain.rgr", ["rust", "go", "cpp", "php", "python"], [
+    "-2 other",
+    "-1 minus one",
+    "0 other",
+    "1 one",
+    "2 two",
+    "3 three or four",
+    "4 three or four",
+    "5 five",
+    "6 other",
+    "7 seven to nine",
+    "8 seven to nine",
+    "9 seven to nine",
+    "10 other",
+    "run 1085",
+    "2,3,5,5,6,7,99,",
+  ].join("\n") + "\n"],
   // shared, weak, inherited and replaced objects
   ["pointers.rgr", ["rust", "go", "cpp", "php", "python"], [
     "a 2",
@@ -147,6 +165,23 @@ describe("no copies the program did not ask for", () => {
     expect(code).toContain("b->replace(Val(b->vals.at(0)));");
     expect(code).toContain("all.push_back( std::move(t)  );");
     expect(code).toMatch(/static const std::string rg_str_\d+/);
+  });
+
+  it("C++: a long chain on one number gets a jump, a short one does not", () => {
+    const code = fs.readFileSync(write("int_chain.rgr", "cpp"), "utf8");
+    expect(code).toContain("switch (op) { case 1: goto rg_arm1; case 2: goto rg_arm2; case 3: goto rg_arm3; case 4: goto rg_arm3;");
+    expect(code).toContain("if ( op == 3 || op == 4 ) { rg_arm3:;");
+    // the second test of 2 is never reached: no case for it
+    expect(code.match(/case 2: goto/g)?.length).toBe(2);
+    expect(fs.readFileSync(write("frozen.rgr", "cpp"), "utf8")).not.toContain("goto rg_arm");
+  });
+
+  it("C++ from Rust: #[inline(always)] is passed on, #[inline] stays plain", () => {
+    const code = fs.readFileSync(write("inline_always.rs", "cpp"), "utf8");
+    expect(code).toContain("__attribute__((always_inline))");
+    expect(code).toMatch(/RG_INLINE\b.*\btwice\(/);
+    expect(code).toMatch(/RG_INLINE\b.*\bget\(/);
+    expect(code).not.toMatch(/RG_INLINE\b.*\bother\(/);
   });
 
   it("Rust: a loop over objects held by value copies none of them", () => {

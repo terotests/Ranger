@@ -1,0 +1,104 @@
+; A long if/else chain on one number: the C++ writer jumps to the arm
+; (compiler/cpp/CppIntChain.rgr). The output is the same on every target.
+
+class IntChain {
+  def log:string ""
+
+  fn name:string (op:int) {
+    if (op == 1) {
+      return "one"
+    } {
+      if (op == 2) {
+        return "two"
+      } {
+        if ((op == 3) || (op == 4)) {
+          return "three or four"
+        } {
+          if (op == 5) {
+            return "five"
+          } {
+            if (op == 2) {
+              return "never: two came first"
+            } {
+              if ((op == 7) || ((op == 8) || (op == 9))) {
+                return "seven to nine"
+              } {
+                if (op == -1) {
+                  return "minus one"
+                } {
+                  return "other"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  ; an arm that leaves or restarts the loop, and one that changes the number
+  fn run:int (prog:[int]) {
+    def pc:int 0
+    def acc:int 0
+    while (pc < (array_length prog)) {
+      def op:int (itemAt prog pc)
+      pc = pc + 1
+      if (op == 0) {
+        break
+      } {
+        if (op == 1) {
+          acc = acc + 1
+          continue
+        } {
+          if (op == 2) {
+            acc = acc * 2
+          } {
+            if (op == 3) {
+              def j:int 0
+              while (j < 5) {
+                j = j + 1
+                if (j == 3) {
+                  break
+                }
+              }
+              acc = acc + j
+            } {
+              if (op == 4) {
+                op = 5
+                acc = acc + 10
+              } {
+                if (op == 5) {
+                  acc = acc - 1
+                } {
+                  if (op == 6) {
+                    acc = 0 - acc
+                  } {
+                    if (op == 7) {
+                      acc = acc + 100
+                    } {
+                      acc = acc + 1000
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      log = log + op + ","
+    }
+    return acc
+  }
+
+  sfn main:void () {
+    def c (new IntChain)
+    def i:int -2
+    while (i < 11) {
+      print ((to_string i) + " " + (c.name(i)))
+      i = i + 1
+    }
+    def prog:[int] ([] 1 1 2 3 4 5 6 7 99 1 0 7 7)
+    print ("run " + (c.run(prog)))
+    print c.log
+  }
+}

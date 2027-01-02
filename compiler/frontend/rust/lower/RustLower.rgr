@@ -682,6 +682,15 @@ class RustLower {
     return false
   }
 
+  fn isInlineAlways:boolean (n:RustNode) {
+    for n.attrs a:RustNode ai {
+      if ((a.name == "inline") && ((indexOf a.value "always") >= 0)) {
+        return true
+      }
+    }
+    return false
+  }
+
   ; `a, b(c, d), e` split at the commas outside any bracket
   sfn splitTop:[string] (s:string) {
     def parts:[string]
@@ -4994,6 +5003,12 @@ class RustLower {
     }
     if constSelf {
       push hflags "const"
+    }
+    ; `#[inline(always)]`: the C++ writer asks its compiler for the same
+    if ((target == "cpp") && (!null? f.node)) {
+      if (this.isInlineAlways((unwrap f.node))) {
+        push hflags "inline_always"
+      }
     }
     ; `fn f(&self) -> &str`: a borrow of self, which the C++ writer may hand
     ; back as `const std::string&` when every return is self's own text
