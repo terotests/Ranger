@@ -8,6 +8,8 @@ class RangerPHPClassWriter {
   def compiler:LiveCompiler
   def thisName:string "this"
   def wrote_header:boolean false
+  def php_ref_ready:boolean false
+  def phpRefKeys:[string:boolean]
 
   ; which Ranger `Enum`s survive as a PHP 8.1 `enum` rather than a bare int.
   ; Same question Rust and C++ ask: compiler/EnumAnalysis.rgr.
@@ -189,7 +191,7 @@ fn EncodeString:string (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) 
         wr.out((("\"" + s) + "\"") , false)
       }
       case RangerNodeType.Integer {
-        wr.out(("" + node.int_value) , false)
+        wr.out((this.intLiteralText(node "php")) , false)
       }
       case RangerNodeType.Boolean {
         if node.boolean_value {
@@ -767,8 +769,92 @@ fn EncodeString:string (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) 
       if (i > 0) {
         wr.out("," false)
       }
-      wr.out(((" $" + arg.compiledName) + " ") false)
+      if arg.php_ref {
+        wr.out(((" &$" + arg.compiledName) + " ") false)
+      } {
+        wr.out(((" $" + arg.compiledName) + " ") false)
+      }
     }
+  }
+
+  ; PHP arrays are values, so `push out x` on an array parameter was lost to
+  ; the caller. A parameter the body grows or changes (StaticAnalyzer's
+  ; needs_swift_inout, which also travels up through calls) is taken by
+  ; reference. A method decides it by NAME across every class, so an override
+  ; keeps its parent's signature, as the Go writer does for *[]T.
+  fn phpRefKey:string (cl:RangerAppClassDesc fnDesc:RangerAppFunctionDesc kind:string i:int) {
+    if (kind == "m") {
+      return ((("m:" + fnDesc.name) + ":") + i)
+    }
+    return ((((kind + ":") + cl.name) + "." + fnDesc.name + ":") + i)
+  }
+  fn phpRefScan:void (cl:RangerAppClassDesc fns:[RangerAppFunctionDesc] kind:string mark:boolean) {
+    for fns fnDesc:RangerAppFunctionDesc fi {
+      for fnDesc.params p:RangerAppParamDesc i {
+        if (null? p.nameNode) {
+          continue
+        }
+        def nn:CodeNode (unwrap p.nameNode)
+        if (((strlen nn.array_type) == 0) && ((strlen nn.key_type) == 0)) {
+          continue
+        }
+        if (nn.hasFlag("optional")) {
+          continue
+        }
+        def key:string (this.phpRefKey(cl fnDesc kind i))
+        if mark {
+          if (has phpRefKeys key) {
+            p.php_ref = true
+          }
+        } {
+          if p.needs_swift_inout {
+            set phpRefKeys key true
+          }
+        }
+      }
+    }
+  }
+  fn phpRefPrepare:void (ctx:RangerAppWriterContext) {
+    if php_ref_ready {
+      return
+    }
+    php_ref_ready = true
+    def root:RangerAppWriterContext (ctx.getRoot())
+    def pass:int 0
+    while (pass < 2) {
+      for root.definedClasses cl:RangerAppClassDesc ci {
+        this.phpRefScan(cl cl.methods "m" (pass == 1))
+        this.phpRefScan(cl cl.static_methods "s" (pass == 1))
+        if (!null? cl.constructor_fn) {
+          def cfs:[RangerAppFunctionDesc]
+          push cfs (unwrap cl.constructor_fn)
+          this.phpRefScan(cl cfs "c" (pass == 1))
+        }
+      }
+      pass = pass + 1
+    }
+  }
+  ; Whether an argument is a variable or a property PHP can pass by reference.
+  fn phpAddressable:boolean (n:CodeNode) {
+    if ((n.expression == false) && ((array_length n.ns) > 0)) {
+      if (n.hasParamDesc && (false == (n.hasFlag("optional")))) {
+        return true
+      }
+    }
+    return false
+  }
+  ; Writes one argument of a call. `spread` is true once an argument for a
+  ; by-reference parameter was not a variable: PHP refuses a literal there and
+  ; warns for a call, so from that argument on the rest go in `...[ ]`, which
+  ; binds the reference to a temporary nobody else sees. Returns the new state.
+  fn phpWriteArg:boolean (n:CodeNode byRef:boolean spread:boolean ctx:RangerAppWriterContext wr:CodeWriter) {
+    def now:boolean spread
+    if (byRef && (false == spread) && (false == (this.phpAddressable(n)))) {
+      wr.out("...[" false)
+      now = true
+    }
+    this.WalkNode(n ctx wr)
+    return now
   }
 
   fn writeArrayLiteral( node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
@@ -789,6 +875,8 @@ fn EncodeString:string (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) 
       wr.out("(" false)
       def givenArgs:CodeNode (node.getSecond())
       ctx.setInExpr()
+      this.phpRefPrepare(ctx)
+      def spread:boolean false
       def fnDescOpt@(optional):RangerAppFunctionDesc node.fnDesc
       if (!null? fnDescOpt) {
         def fnDesc:RangerAppFunctionDesc (unwrap fnDescOpt)
@@ -817,8 +905,11 @@ fn EncodeString:string (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) 
             continue 
           }
           def n:CodeNode (itemAt givenArgs.children i)
-          this.WalkNode(n ctx wr)
+          spread = (this.phpWriteArg(n arg.php_ref spread ctx wr))
         }
+      }
+      if spread {
+        wr.out("]" false)
       }
       ctx.unsetInExpr()
       wr.out(")" false)
@@ -853,6 +944,8 @@ fn EncodeString:string (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) 
       if (!null? constr) {
         ; A keyword marker of a record constructor names the field and carries
         ; no value. The signature drops it, so the call drops it as well.
+        this.phpRefPrepare(ctx)
+        def spread:boolean false
         def written 0
         for constr.params arg:RangerAppParamDesc i {
           if (arg.nameNode.hasFlag("keyword")) {
@@ -863,7 +956,10 @@ fn EncodeString:string (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) 
             wr.out(", " false)
           }
           written = written + 1
-          this.WalkNode(n ctx wr)
+          spread = (this.phpWriteArg(n arg.php_ref spread ctx wr))
+        }
+        if spread {
+          wr.out("]" false)
         }
       }
       wr.out(")" false)
@@ -893,12 +989,17 @@ fn EncodeString:string (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) 
         ctx.setInExpr()
       }
 
+      this.phpRefPrepare(ctx)
+      def spread:boolean false
       for args.children arg:CodeNode i {
         if (i > 0) {
           wr.out(", " false)
         }
-        ; TODO: optionality check here ?
-        this.WalkNode(arg ctx wr)
+        def byRef:boolean (has phpRefKeys ((("m:" + method.vref) + ":") + i))
+        spread = (this.phpWriteArg(arg byRef spread ctx wr))
+      }
+      if spread {
+        wr.out("]" false)
       }
       ctx.unsetInExpr()
       wr.out(")" false)
@@ -925,6 +1026,7 @@ fn EncodeString:string (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) 
       }
     }   
 
+    this.phpRefPrepare(ctx)
     if (wrote_header == false) {
       wr.out("<?php " true)
       wr.out("" true)

@@ -201,6 +201,49 @@ class RangerJavaScriptClassWriter {
     }
   }
 
+  ; i64 arithmetic is exact: a value is a number while it is a safe integer
+  ; (|v| < 2^53) and a BigInt past that, always in that one form, so === and <
+  ; work across both. The result wraps at 64 bits like the other targets.
+  fn writeOperatorOverride:boolean (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
+    if (node.eval_type_name != "i64") {
+      return false
+    }
+    def n:int (array_length node.children)
+    def op:string (node.getFirst()).vref
+    def name:string ""
+    if (n == 3) {
+      if (op == "+") { name = "add" }
+      if (op == "-") { name = "sub" }
+      if (op == "*") { name = "mul" }
+      if ((op == "idiv") || (op == "rs_div")) { name = "div" }
+      if (op == "rs_rem") { name = "mod" }
+      if (op == "%") { name = "mod" }
+    }
+    if ((n == 2) && (op == "-")) {
+      name = "neg"
+    }
+    if ((strlen name) == 0) {
+      return false
+    }
+    this.compiler.createPolyfill("utilities" "function rg_i64_n(r) { r = BigInt.asIntN(64, r); return (r >= -9007199254740991n && r <= 9007199254740991n) ? Number(r) : r; }
+function rg_i64_add(a, b) { if (typeof a === 'number' && typeof b === 'number') { const r = a + b; if (Number.isSafeInteger(r)) { return r; } } return rg_i64_n(BigInt(a) + BigInt(b)); }
+function rg_i64_sub(a, b) { if (typeof a === 'number' && typeof b === 'number') { const r = a - b; if (Number.isSafeInteger(r)) { return r; } } return rg_i64_n(BigInt(a) - BigInt(b)); }
+function rg_i64_mul(a, b) { if (typeof a === 'number' && typeof b === 'number') { const r = a * b; if (Number.isSafeInteger(r)) { return r === 0 ? 0 : r; } } return rg_i64_n(BigInt(a) * BigInt(b)); }
+function rg_i64_div(a, b) { if (typeof a === 'number' && typeof b === 'number') { const r = Math.trunc(a / b); return r === 0 ? 0 : r; } return rg_i64_n(BigInt(a) / BigInt(b)); }
+function rg_i64_mod(a, b) { if (typeof a === 'number' && typeof b === 'number') { const r = a % b; return r === 0 ? 0 : r; } return rg_i64_n(BigInt(a) % BigInt(b)); }
+function rg_i64_neg(a) { if (typeof a === 'number') { return a === 0 ? 0 : -a; } return rg_i64_n(-a); }
+" ctx wr)
+    wr.out((("rg_i64_" + name) + "(") false)
+    ctx.setInExpr()
+    this.WalkNode((node.getSecond()) ctx wr)
+    if (n == 3) {
+      wr.out(", " false)
+      this.WalkNode((node.getThird()) ctx wr)
+    }
+    ctx.unsetInExpr()
+    wr.out(")" false)
+    return true
+  }
   fn CustomOperator:void (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
     def fc:CodeNode (node.getFirst())
     def cmd:string fc.vref

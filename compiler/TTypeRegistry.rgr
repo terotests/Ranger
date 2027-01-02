@@ -20,6 +20,7 @@ class TTypeRegistry {
     push names "u16"
     push names "u32"
     push names "i32"
+    push names "i64"
     push names "f32"
     return names
   }
@@ -30,6 +31,7 @@ class TTypeRegistry {
     if (typeName == "u16") { return true }
     if (typeName == "u32") { return true }
     if (typeName == "i32") { return true }
+    if (typeName == "i64") { return true }
     return false
   }
 
@@ -74,6 +76,7 @@ class TTypeRegistry {
     if (typeName == "u16") { return true }
     if (typeName == "u32") { return true }
     if (typeName == "i32") { return true }
+    if (typeName == "i64") { return true }
     if (typeName == "f32") { return true }
     return false
   }
@@ -227,6 +230,7 @@ class TTypeRegistry {
       if (typeName == "u16") { return "uint16" }
       if (typeName == "u32") { return "uint32" }
       if (typeName == "i32") { return "int32" }
+      if (typeName == "i64") { return "int64" }
       if (typeName == "f32") { return "float32" }
       switch typeName {
         case "int" {

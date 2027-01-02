@@ -563,6 +563,11 @@ fn EncodeString:string (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) 
     }
     if ((array_length node.children) > 0) {
       if node.has_operator {
+        ; a target may write an operator its own way (JavaScript: i64 arithmetic)
+        if (langWriter.writeOperatorOverride(node ctx wr)) {
+          this.finishWalkNode(wr)
+          return
+        }
         def op:CodeNode (ctx.findOperator(node))
         def fc:CodeNode (op.getFirst())
         def tplImpl@(optional):CodeNode (this.findOpTemplate(op node ctx wr))

@@ -1479,6 +1479,12 @@ class RangerLispParser {
             new_num_node.parsed_type = RangerNodeType.Integer
             new_num_node.value_type = RangerNodeType.Integer
             new_num_node.int_value = ( unwrap ((str2int ((substring s sp ep)))))
+            ; A compiler that runs on JavaScript reads the number as a double, so
+            ; past 15 digits the value may be rounded: the writers take the
+            ; literal's own text from string_value instead.
+            if ((ep - sp) > 15) {
+              new_num_node.string_value = (substring s sp ep)
+            }
           }
           this.insert_node(new_num_node)
           continue 

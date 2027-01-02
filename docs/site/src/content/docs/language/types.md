@@ -21,11 +21,27 @@ def ratio:double 0.5    ; the program declares the type
 | `char` | One character. | `'a'` |
 | `boolean` | `true` or `false`. | `true` |
 
-The compiler also has fixed width integer types: `int8`, `int16`, `int32`,
-`int64` and the unsigned types. Use them when the program writes a binary
-format or when it must agree with a C structure. C++, C#, Java and Kotlin
-write a 32 bit integer for `int`. JavaScript, Python, PHP, Go and Rust write
-a 64 bit integer. See [Target languages](/Ranger/docs/targets/overview/).
+C++, C#, Java and Kotlin write a 32 bit integer for `int`. Python, PHP, Go
+and Rust write a 64 bit integer, and JavaScript a double, which is exact only
+up to 2^53. See [Target languages](/Ranger/docs/targets/overview/).
+
+`i64` is a 64 bit integer that is exact on every target: `int64_t` in C++,
+`long` in Java, `int64` in Go, `i64` in Rust, and in JavaScript a number while
+the value is a safe integer and a `BigInt` past that. Use it for values that
+can pass 2^31, such as money in cents, times in milliseconds or database keys.
+`+`, `-`, `*`, `%` and `idiv` with an `i64` operand give an `i64`; an
+expression of `int`s alone is still computed as `int`. Overflow is not
+checked. In a `.rs` source the type is `long` from `ranger::prelude`.
+
+```lisp
+def cents:i64 9007199254740993
+def total:i64 (cents * 3)   ; 27021597764222979 on every target
+```
+
+The compiler also has the storage types `u8`, `u16`, `u32`, `i32` and `f32`.
+They behave like `int` and `double`; only C++ writes the narrow type. Use
+them when the program writes a binary format or must agree with a C
+structure.
 
 ## Collections
 

@@ -327,6 +327,11 @@ class RsRgrScan {
       it.name = "i64"
       return it
     }
+    if (t == "i64") {
+      def it64:RsType (RsType.mk("int"))
+      it64.name = "long"
+      return it64
+    }
     if (t == "double") {
       return (RsType.mk("double"))
     }

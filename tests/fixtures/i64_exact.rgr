@@ -1,0 +1,60 @@
+; i64: exact 64-bit integers on every target (tests/compiler-i64.test.ts)
+class Acc {
+  def total:i64 0
+  def items:[i64]
+  def opt@(optional):i64
+  fn add:void (x:i64) {
+    total = total + x
+    push items x
+  }
+  fn get:i64 (i:int) {
+    return (itemAt items i)
+  }
+}
+class Main {
+  sfn parse:i64 (s:string) {
+    def v:i64 0
+    def neg:boolean false
+    def i:int 0
+    def n:int (strlen s)
+    if ((charAt s 0) == 45) {
+      neg = true
+      i = 1
+    }
+    while (i < n) {
+      def d:int ((charAt s i) - 48)
+      v = v * 10 - d
+      i = i + 1
+    }
+    if neg { return v }
+    return (0 - v)
+  }
+  static fn main () {
+    def a:Acc (new Acc())
+    a.add(9007199254740993)
+    a.add(Main.parse("-9223372036854775808"))
+    a.add(Main.parse("123456789012345678"))
+    print ("" + a.total)
+    print ("" + (a.get(1)))
+    def q:i64 (Main.parse("-9223372036854775807"))
+    print ("" + (idiv q 10) + " " + (q % 10) + " " + (idiv (0 - q) 7) + " " + (-7 % 3))
+    def small:i64 7
+    def big:i64 (small * 1000000000)
+    print ("" + (big + big))
+    if (null? a.opt) { print "none" }
+    a.opt = q
+    if (!null? a.opt) { print ("" + (unwrap a.opt)) }
+    def k:int (Main.parse("42"))
+    print ("" + (k + 1))
+    def k2:int 0
+    k2 = (Main.parse("77")) + 1
+    print ("" + k2)
+    def m:[string:i64]
+    set m "x" 9007199254740993
+    print ("" + (unwrap (get m "x")))
+    def z:i64 (Main.parse("9007199254740992") + 1)
+    print ("" + (z - 1))
+    if (z > 9007199254740992) { print "gt" }
+    if (z == 9007199254740993) { print "eq" }
+  }
+}

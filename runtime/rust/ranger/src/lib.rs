@@ -132,6 +132,9 @@ pub mod prelude {
 
     /// A Ranger `int`: 64 bits on every target.
     pub type int = i64;
+    /// Ranger's `i64`: exact 64 bits on every target, where `int` is 32 bits
+    /// in C++ and Java and a double in JavaScript.
+    pub type long = i64;
     /// A Ranger `double`.
     pub type double = f64;
     /// A Ranger `string`: UTF-8; measured with `.chars().count()` (code

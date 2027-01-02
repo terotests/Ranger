@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.4.0]
+
+### Added
+
+- **`i64`: an exact 64-bit integer on every target.** `int` is 64 bits on Go,
+  Rust, Python and PHP, but 32 bits on C++ and Java and a double (exact to
+  2^53) in JavaScript, so `2147483647 + 1` gave three different answers.
+  `def v:i64 ...` is `int64_t` in C++, `long` in Java (`Long` when optional),
+  `int64` in Go and `i64` in Rust; in JavaScript it is a number while the value
+  is a safe integer and a BigInt past that, and `+ - * % idiv` on it go through
+  small helpers that switch between the two (`rg_i64_add` …). i64 passes for
+  `int` in type checks like the other fixed-width aliases; arithmetic with an
+  i64 operand gives an i64 (Java narrows an i64 stored into an `int` with a
+  cast). Overflow is not checked: it wraps, except in Python (no bound) and PHP
+  (a float). In `.rs` sources the type is the prelude's `long`; Rust's own
+  `i64` stays `int` as before. `tests/compiler-i64.test.ts`.
+
+### Fixed
+
+- **Integer literals past 2^53 keep their digits.** The compiler runs on
+  JavaScript and read `9007199254740993` as a double, so every target got
+  `9007199254740992`. A literal longer than 15 digits is now written from its
+  text: with `LL` in C++ and `L` in Java past 32 bits, as a BigInt (`…n`) in
+  JavaScript past 2^53, and −2^63 as `(-9223372036854775807LL - 1)` /
+  `PHP_INT_MIN`.
+- **A fixed-width field with an initial value keeps its type.** `def v:u32 0`
+  in a class was declared `int` in C++ (the initial value's type won).
+- **C++: `get` on a map of a fixed-width value** returned `std::optional<int>`;
+  it now returns the map's own value type.
+- **PHP: a function that grows or changes an array or map parameter** changed
+  a copy, because PHP arrays are values: `push out x` in a static function was
+  lost to the caller. Such a parameter is now `&$out` (the static analysis
+  that already finds them for Go and Swift runs for PHP too; a method decides
+  by name, so an override keeps its parent's signature), and an argument that
+  is not a variable goes through `...[ ]`. `tests/compiler-php-array-params.test.ts`.
+- **Java: an enum variant's i64 payload** was `Long` in its constructor, which
+  an `int` argument cannot fill; it is `long`.
+
 ## [4.3.3]
 
 ### Changed

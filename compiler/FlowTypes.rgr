@@ -646,7 +646,8 @@ extension RangerFlowParser {
       return false
     }    
     if ((n1.eval_type != RangerNodeType.NoType) && (n2.eval_type != RangerNodeType.NoType) && ((strlen n1.eval_type_name) > 0) && ((strlen n2.eval_type_name) > 0)) {
-      if ( n1.eval_type_name == n2.eval_type_name) {
+      ; a fixed-width alias (u8 ... i64) and its canonical scalar pass for each other
+      if ( (TTypeRegistry.canonicalScalar(n1.eval_type_name)) == (TTypeRegistry.canonicalScalar(n2.eval_type_name))) {
       } {
         def b_ok:boolean false
         if ((ctx.isEnumDefined(n1.eval_type_name)) && (n2.eval_type_name == "int")) {

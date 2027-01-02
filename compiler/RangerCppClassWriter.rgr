@@ -712,7 +712,7 @@ class RangerCppClassWriter {
         }
       }
       case RangerNodeType.Integer {
-        wr.out(("" + node.int_value) , false)
+        wr.out((this.intLiteralText(node "cpp")) , false)
       }
       case RangerNodeType.Boolean {
         if node.boolean_value {
@@ -810,6 +810,9 @@ class RangerCppClassWriter {
       }
       case "i32" {
         return "int32_t"
+      }
+      case "i64" {
+        return "int64_t"
       }
       case "f32" {
         return "float"
@@ -993,6 +996,9 @@ class RangerCppClassWriter {
       }
       case "i32" {
         return "int32_t"
+      }
+      case "i64" {
+        return "int64_t"
       }
       case "f32" {
         return "float"
@@ -1222,10 +1228,15 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
       }
       case RangerNodeType.Integer {
         def intCppType:string "int"
+        ; a field's eval type can be the canonical int of its initial value
+        if (TTypeRegistry.isIntAlias(node.type_name)) {
+          t_name = node.type_name
+        }
         if (t_name == "u8") { intCppType = "uint8_t" }
         if (t_name == "u16") { intCppType = "uint16_t" }
         if (t_name == "u32") { intCppType = "uint32_t" }
         if (t_name == "i32") { intCppType = "int32_t" }
+        if (t_name == "i64") { intCppType = "int64_t" }
         if (intCppType != "int") {
           wr.addImport("<cstdint>")
         }
