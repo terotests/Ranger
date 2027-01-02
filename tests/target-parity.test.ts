@@ -94,6 +94,29 @@ const CASES: [string, string[], string][] = [
     "sa value that does not fit in place 2 / a value that does not fit in place 2",
     "3",
   ].join("\n") + "\n"],
+  // objects held in place by other small objects, and values moved on
+  ["taken.rgr", ["rust", "go", "cpp", "php", "python"], [
+    "6",
+    "first second",
+    "number",
+    "a name that needs its own memory|a name that needs its own memory",
+    "another name that is long enough|another name that is long enough|another name that is long enough",
+    "1 2",
+    "kept over every turn of the loop",
+    "ring",
+  ].join("\n") + "\n"],
+  // `Result`, enums and `?`: C++ hands the values on without copying them
+  ["results.rs", ["go", "cpp", "php", "python"], [
+    "ok -",
+    "ok 42",
+    "error not a number: 4x2",
+    "ok (a text longer than the small string buffer 7)",
+    "error not a number: z",
+    "ok one;2;-;",
+    "ok (x one)",
+    "error not a number: ?",
+    "1;more;",
+  ].join("\n") + "\n"],
   // a long if/else chain on one number: C++ jumps to the arm
   ["int_chain.rgr", ["rust", "go", "cpp", "php", "python"], [
     "-2 other",
@@ -136,7 +159,7 @@ describe("one program, the same answer on every target", () => {
 
   // rg_rc, the pointer of -cpp-single-thread; needs libstdc++
   const LIBSTDCXX = spawnSync("g++", ["-E", "-x", "c++", "-"], { input: "#include <memory>\n#ifndef __GLIBCXX__\n#error\n#endif\n" }).status === 0;
-  for (const src of ["pointers.rgr", "frozen.rgr", "copies.rgr"]) {
+  for (const src of ["pointers.rgr", "frozen.rgr", "copies.rgr", "taken.rgr", "results.rs"]) {
     it.skipIf(!LIBSTDCXX)(`${src}: cpp -cpp-single-thread -native-fast-alloc`, () => {
       const expected = CASES.find((c) => c[0] === src)![2];
       expect(printed(src, "cpp", ["-cpp-single-thread", "-native-fast-alloc"])).toBe(expected);

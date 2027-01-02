@@ -1,0 +1,121 @@
+; Small objects that hold other objects, and values handed on for the last
+; time: C++ keeps the objects in place and moves the values, and neither may
+; be seen.
+Enum Kind ( Word Number )
+
+class Counter {
+  def n:int 0
+}
+
+class Name {
+  def text:string ""
+  def at:int 0
+}
+
+; holds a value, a shared object and an enum
+class Entry {
+  def kind:Kind Kind.Word
+  def name:Name (new Name)
+  def hits:Counter (new Counter)
+}
+
+class Pair {
+  def left:Entry (new Entry)
+  def right:Entry (new Entry)
+}
+
+; of its own type through another one: has to stay a pointer
+class Ring {
+  def label:string ""
+  def link:Link (new Link)
+}
+
+class Link {
+  def next@(optional):Ring
+}
+
+class Main {
+  sfn name:Name (t:string at:int) {
+    def r:Name (new Name)
+    r.text = t
+    r.at = at
+    return r
+  }
+  sfn entry:Entry (t:string c:Counter) {
+    def r:Entry (new Entry)
+    r.kind = Kind.Number
+    r.name = (Main.name(t 7))
+    r.hits = c
+    return r
+  }
+  ; a field read before the whole is handed on
+  sfn split:string (c:Counter) {
+    def out:[Entry]
+    def e:Entry (Main.entry("a name that needs its own memory" c))
+    def n:Name e.name
+    push out e
+    def first:Entry (itemAt out 0)
+    return ((n.text + "|") + first.name.text)
+  }
+  ; the same field twice, and a second name for the whole
+  sfn twice:string (c:Counter) {
+    def e:Entry (Main.entry("another name that is long enough" c))
+    def a:Name e.name
+    def b:Name e.name
+    def f:Entry e
+    return (((a.text + "|") + (b.text + "|")) + f.name.text)
+  }
+  sfn lists:string () {
+    def a:[string]
+    push a "one"
+    def b:[string] a
+    def n:int (array_length b)
+    push b "two"
+    return (((to_string n) + " ") + (array_length b))
+  }
+  sfn inLoop:string (c:Counter) {
+    def e:Entry (Main.entry("kept over every turn of the loop" c))
+    def out:[Entry]
+    def i:int 0
+    while (i < 3) {
+      push out e
+      i = (i + 1)
+    }
+    def last:Entry (itemAt out 2)
+    return last.name.text
+  }
+  static fn main@(main):void () {
+    def c:Counter (new Counter)
+    def e:Entry (Main.entry("first" c))
+    def p:Pair (new Pair)
+    p.left = e
+    p.right = (Main.entry("second" c))
+    ; the counter is one object, whoever holds the entries
+    def q:Pair p
+    def qh:Counter q.left.hits
+    qh.n = 5
+    def rh:Counter p.right.hits
+    rh.n = (rh.n + 1)
+    print (to_string c.n)
+    print ((p.left.name.text + " ") + q.right.name.text)
+    if (q.left.kind == Kind.Number) {
+      print "number"
+    }
+    print (Main.split(c))
+    print (Main.twice(c))
+    print (Main.lists())
+    print (Main.inLoop(c))
+    def r:Ring (new Ring)
+    r.label = "ring"
+    r.link = (new Link)
+    def l:Link r.link
+    l.next = r
+    def again:Ring (unwrap r.link.next)
+    print again.label
+    l.next = (unwrap (Main.nothing()))
+  }
+  sfn nothing@(optional):Ring () {
+    def r@(optional):Ring (new Ring)
+    return r
+  }
+}

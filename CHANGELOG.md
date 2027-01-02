@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **C++: fewer objects made for nothing.** A SQL engine written as `.rs` loads
+  70,000 rows in 195 ms of CPU time instead of 260 (rustc's build of the same
+  source: 120), and the `.rgr` one in 150 ms instead of 175.
+  - A Rust `Result<T, E>` is a value whatever `T` is, and its value is moved
+    out of it. So is a small class whose fields are set only where it is made,
+    now also when it holds an enum, a union or another object.
+  - With `-cpp-single-thread` a union whose cases are pointers or plain
+    numbers is an `rg_union`: moving one copies its bytes, where a
+    `std::variant` calls through a table of functions. A list gets room for
+    four at its first `push`.
+  - A variable used for the last time in a `def` is moved, the temporary of an
+    `if` or `match` from `.rs` gets no object of its own first, a constructor
+    sets a field once, and a string is compared with a literal in place.
 - **C++: a long `if`/`else` chain on one number jumps to its arm.** Eight or
   more tests of the same local `int` against numbers (a Rust `match`, an
   interpreter's dispatch) get a `switch` of `goto`s ahead of the chain
