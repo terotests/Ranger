@@ -1,4 +1,3 @@
-type union_Any = RangerProcessBase|ProcessIdRegistry|ProcessNameRegistry|ProcessUiHost|ProcessRuntime|RangerFieldDescriptor|RangerClassDescriptor|ProcessTreeView|CounterRowProcess|CounterBoardPage|CounterRowProcess__Registry|CounterBoardPage__Registry|number|string|boolean|number;
 export class RangerProcessBase  {
   __rangerId!: number;
   __rangerParentId!: number;
@@ -30,7 +29,7 @@ export class RangerProcessBase  {
       return;
     }
     uiHost.notifyPathDeliveredCount = uiHost.notifyPathDeliveredCount + 1;
-    if ( (this.__rangerPath.length) > 0 ) {
+    if ( this.__rangerPath.length > 0 ) {
       uiHost.notifyPath(this.__rangerPath);
     }
     if ( this.__rangerId != 0 ) {
@@ -40,7 +39,7 @@ export class RangerProcessBase  {
   __rangerOnDescendantUiChanged (child : RangerProcessBase, hint : string) : void  {
     this.markStateDirty();
     const parent : RangerProcessBase | undefined  = this.__rangerParent;
-    if ( (typeof(parent) === "undefined") == false ) {
+    if ( (parent == null) == false ) {
       const p : RangerProcessBase  = parent;
       if ( p.__rangerId != 0 ) {
         p.__rangerOnDescendantUiChanged(child, hint);
@@ -57,7 +56,7 @@ export class RangerProcessBase  {
   __rangerFindRoot () : RangerProcessBase  {
     let cur : RangerProcessBase  = this;
     let parent : RangerProcessBase | undefined  = cur.__rangerParent;
-    while ((typeof(parent) === "undefined") == false) {
+    while ((parent == null) == false) {
       cur = parent;
       parent = cur.__rangerParent;
     };
@@ -111,16 +110,16 @@ export class ProcessNameRegistry  {
     ProcessNameRegistry.__singleton_instance = this;
   }
   register (path : string, proc : RangerProcessBase) : void  {
-    if ( (path.length) == 0 ) {
+    if ( path.length == 0 ) {
       return;
     }
     if ( proc.__rangerId == 0 ) {
       return;
     }
-    const existing : RangerProcessBase | undefined  = ( this.byPath.hasOwnProperty(path) ? this.byPath[path] : undefined );
-    if ( (typeof(existing) === "undefined") == false ) {
+    const existing : RangerProcessBase | undefined  = ( Object.prototype.hasOwnProperty.call(this.byPath, path) ? this.byPath[path] : undefined );
+    if ( (existing == null) == false ) {
       const old : RangerProcessBase  = existing;
-      if ( (old.__rangerId != 0) && (old.__rangerId != proc.__rangerId) ) {
+      if ( old.__rangerId != 0 && old.__rangerId != proc.__rangerId ) {
         console.log("ERROR: duplicate live @name process path: " + path);
         return;
       }
@@ -130,11 +129,11 @@ export class ProcessNameRegistry  {
   unregister (path : string) : void  {
   };
   findByPath (path : string) : RangerProcessBase | undefined  {
-    return ( this.byPath.hasOwnProperty(path) ? this.byPath[path] : undefined );
+    return ( Object.prototype.hasOwnProperty.call(this.byPath, path) ? this.byPath[path] : undefined );
   };
   hasLive (path : string) : boolean  {
-    const found : RangerProcessBase | undefined  = ( this.byPath.hasOwnProperty(path) ? this.byPath[path] : undefined );
-    if ( typeof(found) === "undefined" ) {
+    const found : RangerProcessBase | undefined  = ( Object.prototype.hasOwnProperty.call(this.byPath, path) ? this.byPath[path] : undefined );
+    if ( (found == null) ) {
       return false;
     }
     const inst : RangerProcessBase  = found;
@@ -144,7 +143,7 @@ export class ProcessNameRegistry  {
     return true;
   };
   unbindIfConfigured (proc : RangerProcessBase) : void  {
-    if ( (proc.__rangerPath.length) > 0 ) {
+    if ( proc.__rangerPath.length > 0 ) {
       this.unregister(proc.__rangerPath);
       proc.__rangerPath = "";
     }
@@ -163,7 +162,7 @@ export class ProcessNameRegistry  {
     if ( this.hasLive(path) ) {
       return this.findByPath(path);
     }
-    return ( this.byPath.hasOwnProperty("__rgr_no_such_process__") ? this.byPath["__rgr_no_such_process__"] : undefined );
+    return ( Object.prototype.hasOwnProperty.call(this.byPath, "__rgr_no_such_process__") ? this.byPath["__rgr_no_such_process__"] : undefined );
   };
   static __singleton_instance : ProcessNameRegistry | null = null;
   static __singleton() : ProcessNameRegistry {
@@ -242,11 +241,11 @@ export class ProcessRuntime  {
     root.flushUiNotify();
   };
   static stopInstance (proc : RangerProcessBase) : void  {
-    (ProcessNameRegistry.__singleton()).unbindIfConfigured(proc);
+    ProcessNameRegistry.__singleton().unbindIfConfigured(proc);
     proc.__rangerStopSubtree();
   };
   static startInstance (proc : RangerProcessBase) : void  {
-    (ProcessNameRegistry.__singleton()).bindIfConfigured(proc);
+    ProcessNameRegistry.__singleton().bindIfConfigured(proc);
     proc.__rangerInvokeStart();
   };
   static hibernateInstance (proc : RangerProcessBase) : string  {
@@ -259,19 +258,19 @@ export class ProcessRuntime  {
   static collectAllLiveRoots () : Array<RangerProcessBase>  {
     let roots : Array<RangerProcessBase> | undefined  = [];
     const __rgr_CounterRowProcess_all : Array<CounterRowProcess>  = CounterRowProcess.allInstances();
-    for ( let i = 0; i < __rgr_CounterRowProcess_all.length; i++) {
-      var __rgrRoot = __rgr_CounterRowProcess_all[i];
-      if ( (__rgrRoot.__rangerId != 0) && (__rgrRoot.__rangerParentId == 0) ) {
+    // Loop start
+    for ( const __rgrRoot of __rgr_CounterRowProcess_all) {
+      if ( __rgrRoot.__rangerId != 0 && __rgrRoot.__rangerParentId == 0 ) {
         roots.push(__rgrRoot);
       }
-    };
+    }
     const __rgr_CounterBoardPage_all : Array<CounterBoardPage>  = CounterBoardPage.allInstances();
-    for ( let i_1 = 0; i_1 < __rgr_CounterBoardPage_all.length; i_1++) {
-      var __rgrRoot_1 = __rgr_CounterBoardPage_all[i_1];
-      if ( (__rgrRoot_1.__rangerId != 0) && (__rgrRoot_1.__rangerParentId == 0) ) {
+    // Loop start
+    for ( const __rgrRoot_1 of __rgr_CounterBoardPage_all) {
+      if ( __rgrRoot_1.__rangerId != 0 && __rgrRoot_1.__rangerParentId == 0 ) {
         roots.push(__rgrRoot_1);
       }
-    };
+    }
     return roots;
   };
   static printProcessTree () : void  {
@@ -316,17 +315,17 @@ export class RangerFieldDescriptor  {
   typeName!: string;
   isOptional!: boolean;
   constructor() {
-    this.name = "";     /** note: unused */
-    this.typeName = "";     /** note: unused */
-    this.isOptional = false;     /** note: unused */
+    this.name = "";     /* note: unused */
+    this.typeName = "";     /* note: unused */
+    this.isOptional = false;     /* note: unused */
   }
 }
 export class RangerClassDescriptor  {
   className!: string;
   fields!: Array<RangerFieldDescriptor>;
   constructor() {
-    this.className = "";     /** note: unused */
-    this.fields = [];     /** note: unused */
+    this.className = "";     /* note: unused */
+    this.fields = [];     /* note: unused */
   }
 }
 export class ProcessTreeView  {
@@ -344,34 +343,34 @@ export class ProcessTreeView  {
     let label : string  = "";
     label = proc.__rangerClassName;
     label = label + " #";
-    label = label + ((proc.__rangerId.toString()));
+    label = label + ((proc.__rangerId).toString());
     if ( this.showParentId ) {
       label = label + " parent=";
-      label = label + ((proc.__rangerParentId.toString()));
+      label = label + ((proc.__rangerParentId).toString());
     }
     return label;
   };
   countLiveChildren (proc : RangerProcessBase) : number  {
     let n : number  = 0;
-    for ( let i = 0; i < proc.__rangerChildren.length; i++) {
-      var ch = proc.__rangerChildren[i];
+    // Loop start
+    for ( const ch of proc.__rangerChildren) {
       if ( this.isLive(ch) ) {
         n = n + 1;
       }
-    };
+    }
     return n;
   };
   renderSubtree (proc : RangerProcessBase, indent : string) : void  {
     let liveIdx : number  = 0;
     const total : number  = this.countLiveChildren(proc);
-    for ( let i = 0; i < proc.__rangerChildren.length; i++) {
-      var ch = proc.__rangerChildren[i];
+    // Loop start
+    for ( const ch of proc.__rangerChildren) {
       if ( this.isLive(ch) == false ) {
         continue;
       }
       let branch : string  = "|-> ";
       const childIndent : string  = "    ";
-      if ( liveIdx == (total - 1) ) {
+      if ( liveIdx == total - 1 ) {
         branch = "L-> ";
       }
       let line : string  = "";
@@ -383,16 +382,16 @@ export class ProcessTreeView  {
       nextIndent = indent + childIndent;
       this.renderSubtree(ch, nextIndent);
       liveIdx = liveIdx + 1;
-    };
+    }
   };
   countLiveRoots (roots : Array<RangerProcessBase>) : number  {
     let c : number  = 0;
-    for ( let i = 0; i < roots.length; i++) {
-      var r = roots[i];
+    // Loop start
+    for ( const r of roots) {
       if ( this.isLive(r) ) {
         c = c + 1;
       }
-    };
+    }
     return c;
   };
   renderRoots (roots : Array<RangerProcessBase>, title : string) : void  {
@@ -419,7 +418,7 @@ export class ProcessTreeView  {
       if ( this.isLive(root) ) {
         let branch : string  = "|-> ";
         const childIndent : string  = "    ";
-        if ( shown == (liveTotal - 1) ) {
+        if ( shown == liveTotal - 1 ) {
           branch = "L-> ";
         }
         let line : string  = "";
@@ -451,7 +450,7 @@ export class CounterRowProcess  extends RangerProcessBase {
   };
   addRep () : void  {
     this.value = this.value + 1;
-    if ( (typeof(this.board) === "undefined") == false ) {
+    if ( (this.board == null) == false ) {
       const pg : CounterBoardPage  = this.board;
       pg.markStateDirty();
     }
@@ -462,7 +461,7 @@ export class CounterRowProcess  extends RangerProcessBase {
     } else {
       this.running = true;
     }
-    if ( (typeof(this.board) === "undefined") == false ) {
+    if ( (this.board == null) == false ) {
       const pg : CounterBoardPage  = this.board;
       pg.markStateDirty();
     }
@@ -482,7 +481,7 @@ export class CounterRowProcess  extends RangerProcessBase {
     const __rgrIdReg : ProcessIdRegistry  = ProcessIdRegistry.__singleton();
     const __rgrNewId : number  = __rgrIdReg.allocate();
     this.__rangerId = __rgrNewId;
-    (CounterRowProcess__Registry.__singleton()).track(this);
+    CounterRowProcess__Registry.__singleton().track(this);
   };
   __rangerRegisterChild (parent : RangerProcessBase) : void  {
     this.__rangerClassName = "CounterRowProcess";
@@ -493,30 +492,42 @@ export class CounterRowProcess  extends RangerProcessBase {
     const __rgrNewId : number  = __rgrIdReg.allocate();
     this.__rangerId = __rgrNewId;
     parent.__rangerTrackChild(this);
-    (CounterRowProcess__Registry.__singleton()).track(this);
+    CounterRowProcess__Registry.__singleton().track(this);
+  };
+  __rangerAdoptRoot () : CounterRowProcess  {
+    this.__rangerRegisterRoot();
+    return this;
+  };
+  __rangerAdoptChild (parent : RangerProcessBase) : CounterRowProcess  {
+    if ( parent.__rangerId != 0 ) {
+      this.__rangerRegisterChild(parent);
+    } else {
+      this.__rangerRegisterRoot();
+    }
+    return this;
   };
   __rangerUnregister () : void  {
     this.__rangerId = 0;
     this.__rangerParentId = 0;
   };
   __rangerInvokeStart () : void  {
-    (this).start();
+    this.start();
   };
   __rangerInvokeStop () : void  {
-    (this).stop();
+    this.stop();
   };
   __rangerStopSubtree () : void  {
     if ( this.__rangerId == 0 ) {
       return;
     }
     let __rgrIdx : number  = 0;
-    while (__rgrIdx < (this.__rangerChildren.length)) {
+    while (__rgrIdx < this.__rangerChildren.length) {
       const __rgrChild : RangerProcessBase  = this.__rangerChildren[__rgrIdx];
       __rgrChild.__rangerStopSubtree();
       __rgrIdx = __rgrIdx + 1;
     };
     this.__rangerInvokeStop();
-    (CounterRowProcess__Registry.__singleton()).untrack(this);
+    CounterRowProcess__Registry.__singleton().untrack(this);
     this.__rangerUnregister();
     this.__rangerClearChildren();
   };
@@ -526,20 +537,20 @@ export class CounterRowProcess  extends RangerProcessBase {
   };
   static tryStopByProcessId (processId : number) : boolean  {
     const __rgrReg : CounterRowProcess__Registry  = CounterRowProcess__Registry.__singleton();
-    for ( let i = 0; i < __rgrReg.items.length; i++) {
-      var inst = __rgrReg.items[i];
+    // Loop start
+    for ( const inst of __rgrReg.items) {
       if ( inst.__rangerId == processId ) {
         if ( inst.__rangerId != 0 ) {
           inst.__rangerStopSubtree();
           return true;
         }
       }
-    };
+    }
     return false;
   };
   static parentIdOf (child : RangerProcessBase) : number  {
     let cur : RangerProcessBase | undefined  = child.__rangerParent;
-    while ((typeof(cur) === "undefined") == false) {
+    while ((cur == null) == false) {
       const node : RangerProcessBase  = cur;
       const __rgrExpectType : number  = 1;
       if ( node.__rangerTypeId != __rgrExpectType ) {
@@ -562,7 +573,7 @@ export class CounterBoardPage  extends RangerProcessBase {
   nextLabelNum!: number;
   constructor() {
     super()
-    this.title = "Counters";     /** note: unused */
+    this.title = "Counters";     /* note: unused */
     this.rows = [];
     this.selectedIndex = 0;
     this.nextLabelNum = 1;
@@ -573,11 +584,11 @@ export class CounterBoardPage  extends RangerProcessBase {
   addRow () : CounterRowProcess  {
     const r : CounterRowProcess  = (() => { const __rgr_proc = new CounterRowProcess(); if (typeof this !== 'undefined' && this.__rangerId) { __rgr_proc.__rangerRegisterChild(this) } else { __rgr_proc.__rangerRegisterRoot() }; return __rgr_proc; })();
     r.board = this;
-    r.label = "Set " + ((this.nextLabelNum.toString()));
+    r.label = "Set " + ((this.nextLabelNum).toString());
     this.nextLabelNum = this.nextLabelNum + 1;
     this.rows.push(r);
     ProcessRuntime.startInstance(r);
-    this.selectedIndex = (this.rows.length) - 1;
+    this.selectedIndex = this.rows.length - 1;
     this.markStateDirty();
     return r;
   };
@@ -645,10 +656,10 @@ export class CounterBoardPage  extends RangerProcessBase {
     r.toggleRun();
   };
   pulseAll () : void  {
-    for ( let i = 0; i < this.rows.length; i++) {
-      var r = this.rows[i];
+    // Loop start
+    for ( const r of this.rows) {
       r.pulse();
-    };
+    }
     this.markStateDirty();
   };
   rowCount () : number  {
@@ -656,17 +667,17 @@ export class CounterBoardPage  extends RangerProcessBase {
   };
   sumValues () : number  {
     let total : number  = 0;
-    for ( let i = 0; i < this.rows.length; i++) {
-      var r = this.rows[i];
+    // Loop start
+    for ( const r of this.rows) {
       total = total + r.value;
-    };
+    }
     return total;
   };
   stopAllRows () : void  {
-    for ( let i = 0; i < this.rows.length; i++) {
-      var r = this.rows[i];
+    // Loop start
+    for ( const r of this.rows) {
       ProcessRuntime.stopInstance(r);
-    };
+    }
     let empty : Array<CounterRowProcess> | undefined  = [];
     this.rows = empty;
   };
@@ -679,7 +690,7 @@ export class CounterBoardPage  extends RangerProcessBase {
     const __rgrIdReg : ProcessIdRegistry  = ProcessIdRegistry.__singleton();
     const __rgrNewId : number  = __rgrIdReg.allocate();
     this.__rangerId = __rgrNewId;
-    (CounterBoardPage__Registry.__singleton()).track(this);
+    CounterBoardPage__Registry.__singleton().track(this);
   };
   __rangerRegisterChild (parent : RangerProcessBase) : void  {
     this.__rangerClassName = "CounterBoardPage";
@@ -690,30 +701,42 @@ export class CounterBoardPage  extends RangerProcessBase {
     const __rgrNewId : number  = __rgrIdReg.allocate();
     this.__rangerId = __rgrNewId;
     parent.__rangerTrackChild(this);
-    (CounterBoardPage__Registry.__singleton()).track(this);
+    CounterBoardPage__Registry.__singleton().track(this);
+  };
+  __rangerAdoptRoot () : CounterBoardPage  {
+    this.__rangerRegisterRoot();
+    return this;
+  };
+  __rangerAdoptChild (parent : RangerProcessBase) : CounterBoardPage  {
+    if ( parent.__rangerId != 0 ) {
+      this.__rangerRegisterChild(parent);
+    } else {
+      this.__rangerRegisterRoot();
+    }
+    return this;
   };
   __rangerUnregister () : void  {
     this.__rangerId = 0;
     this.__rangerParentId = 0;
   };
   __rangerInvokeStart () : void  {
-    (this).start();
+    this.start();
   };
   __rangerInvokeStop () : void  {
-    (this).stop();
+    this.stop();
   };
   __rangerStopSubtree () : void  {
     if ( this.__rangerId == 0 ) {
       return;
     }
     let __rgrIdx : number  = 0;
-    while (__rgrIdx < (this.__rangerChildren.length)) {
+    while (__rgrIdx < this.__rangerChildren.length) {
       const __rgrChild : RangerProcessBase  = this.__rangerChildren[__rgrIdx];
       __rgrChild.__rangerStopSubtree();
       __rgrIdx = __rgrIdx + 1;
     };
     this.__rangerInvokeStop();
-    (CounterBoardPage__Registry.__singleton()).untrack(this);
+    CounterBoardPage__Registry.__singleton().untrack(this);
     this.__rangerUnregister();
     this.__rangerClearChildren();
   };
@@ -723,20 +746,20 @@ export class CounterBoardPage  extends RangerProcessBase {
   };
   static tryStopByProcessId (processId : number) : boolean  {
     const __rgrReg : CounterBoardPage__Registry  = CounterBoardPage__Registry.__singleton();
-    for ( let i = 0; i < __rgrReg.items.length; i++) {
-      var inst = __rgrReg.items[i];
+    // Loop start
+    for ( const inst of __rgrReg.items) {
       if ( inst.__rangerId == processId ) {
         if ( inst.__rangerId != 0 ) {
           inst.__rangerStopSubtree();
           return true;
         }
       }
-    };
+    }
     return false;
   };
   static parentIdOf (child : RangerProcessBase) : number  {
     let cur : RangerProcessBase | undefined  = child.__rangerParent;
-    while ((typeof(cur) === "undefined") == false) {
+    while ((cur == null) == false) {
       const node : RangerProcessBase  = cur;
       const __rgrExpectType : number  = 2;
       if ( node.__rangerTypeId != __rgrExpectType ) {
@@ -769,12 +792,12 @@ export class CounterRowProcess__Registry  {
   };
   untrack (inst : CounterRowProcess) : void  {
     let kept : Array<CounterRowProcess> | undefined  = [];
-    for ( let i = 0; i < this.items.length; i++) {
-      var x = this.items[i];
+    // Loop start
+    for ( const x of this.items) {
       if ( x.__rangerId != inst.__rangerId ) {
         kept.push(x);
       }
-    };
+    }
     this.items = kept;
   };
   all () : Array<CounterRowProcess>  {
@@ -813,12 +836,12 @@ export class CounterBoardPage__Registry  {
   };
   untrack (inst : CounterBoardPage) : void  {
     let kept : Array<CounterBoardPage> | undefined  = [];
-    for ( let i = 0; i < this.items.length; i++) {
-      var x = this.items[i];
+    // Loop start
+    for ( const x of this.items) {
       if ( x.__rangerId != inst.__rangerId ) {
         kept.push(x);
       }
-    };
+    }
     this.items = kept;
   };
   all () : Array<CounterBoardPage>  {
