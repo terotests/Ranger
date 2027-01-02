@@ -3410,6 +3410,7 @@ class RangerAppParamDesc  {
     this.rust_borrow_type = 0;
     this.needs_swift_inout = false;
     this.go_slice_ptr = false;
+    this.php_ref = false;
     this.rust_static_str = false;
     this.rust_interior_cell = false;
     this.rust_owned_local = false;
@@ -61417,6 +61418,8 @@ class RangerPHPClassWriter  extends RangerGenericClassWriter {
     this.compiler = undefined;     /* note: unused */
     this.thisName = "this";
     this.wrote_header = false;
+    this.php_ref_ready = false;
+    this.phpRefKeys = {};
     this.phpEnums = new EnumNativeAnalysis();
     this.php_enums_written = false;
     this.phpLoops = new ForLoopShape();
@@ -62080,8 +62083,87 @@ class RangerPHPClassWriter  extends RangerGenericClassWriter {
       if ( i > 0 ) {
         wr.out(",", false);
       }
-      wr.out((" $" + arg.compiledName) + " ", false);
+      if ( arg.php_ref ) {
+        wr.out((" &$" + arg.compiledName) + " ", false);
+      } else {
+        wr.out((" $" + arg.compiledName) + " ", false);
+      }
     }
+  };
+  phpRefKey (cl, fnDesc, kind, i) {
+    if ( kind == "m" ) {
+      return (("m:" + fnDesc.name) + ":") + i;
+    }
+    return (((((kind + ":") + cl.name) + ".") + fnDesc.name) + ":") + i;
+  };
+  phpRefScan (cl, fns, kind, mark) {
+    // Loop start
+    for ( const fnDesc of fns) {
+      // Loop start
+      for ( let i = 0; i < fnDesc.params.length; i++) {
+        var p = fnDesc.params[i];
+        if ( (p.nameNode == null) ) {
+          continue;
+        }
+        const nn = p.nameNode;
+        if ( nn.array_type.length == 0 && nn.key_type.length == 0 ) {
+          continue;
+        }
+        if ( nn.hasFlag("optional") ) {
+          continue;
+        }
+        const key = this.phpRefKey(cl, fnDesc, kind, i);
+        if ( mark ) {
+          if ( ( typeof(this.phpRefKeys[key] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.phpRefKeys, key) ) ) {
+            p.php_ref = true;
+          }
+        } else {
+          if ( p.needs_swift_inout ) {
+            this.phpRefKeys[key] = true;
+          }
+        }
+      }
+    }
+  };
+  phpRefPrepare (ctx) {
+    if ( this.php_ref_ready ) {
+      return;
+    }
+    this.php_ref_ready = true;
+    const root = ctx.getRoot();
+    let pass = 0;
+    while (pass < 2) {
+      for( var ci in root.definedClasses) {
+        if(root.definedClasses.hasOwnProperty(ci)) {
+          var cl = root.definedClasses[ci] 
+          this.phpRefScan(cl, cl.methods, "m", pass == 1);
+          this.phpRefScan(cl, cl.static_methods, "s", pass == 1);
+          if ( (typeof(cl.constructor_fn) !== "undefined" && cl.constructor_fn != null )  ) {
+            let cfs = [];
+            cfs.push(cl.constructor_fn);
+            this.phpRefScan(cl, cfs, "c", pass == 1);
+          }
+        }
+      };
+      pass = pass + 1;
+    };
+  };
+  phpAddressable (n) {
+    if ( n.expression == false && n.ns.length > 0 ) {
+      if ( n.hasParamDesc && false == n.hasFlag("optional") ) {
+        return true;
+      }
+    }
+    return false;
+  };
+  phpWriteArg (n, byRef, spread, ctx, wr) {
+    let now = spread;
+    if ( (byRef && false == spread) && false == this.phpAddressable(n) ) {
+      wr.out("...[", false);
+      now = true;
+    }
+    this.WalkNode(n, ctx, wr);
+    return now;
   };
   writeArrayLiteral (node, ctx, wr) {
     wr.out("array(", false);
@@ -62100,6 +62182,8 @@ class RangerPHPClassWriter  extends RangerGenericClassWriter {
       wr.out("(", false);
       const givenArgs = node.getSecond();
       ctx.setInExpr();
+      this.phpRefPrepare(ctx);
+      let spread = false;
       const fnDescOpt = node.fnDesc;
       if ( (typeof(fnDescOpt) !== "undefined" && fnDescOpt != null )  ) {
         const fnDesc = fnDescOpt;
@@ -62129,8 +62213,11 @@ class RangerPHPClassWriter  extends RangerGenericClassWriter {
             continue;
           }
           const n = givenArgs.children[i];
-          this.WalkNode(n, ctx, wr);
+          spread = this.phpWriteArg(n, arg.php_ref, spread, ctx, wr);
         }
+      }
+      if ( spread ) {
+        wr.out("]", false);
       }
       ctx.unsetInExpr();
       wr.out(")", false);
@@ -62162,6 +62249,8 @@ class RangerPHPClassWriter  extends RangerGenericClassWriter {
       const constr = cl.constructor_fn;
       const givenArgs = node.getThird();
       if ( (typeof(constr) !== "undefined" && constr != null )  ) {
+        this.phpRefPrepare(ctx);
+        let spread = false;
         let written = 0;
         // Loop start
         for ( let i = 0; i < constr.params.length; i++) {
@@ -62174,7 +62263,10 @@ class RangerPHPClassWriter  extends RangerGenericClassWriter {
             wr.out(", ", false);
           }
           written = written + 1;
-          this.WalkNode(n, ctx, wr);
+          spread = this.phpWriteArg(n, arg.php_ref, spread, ctx, wr);
+        }
+        if ( spread ) {
+          wr.out("]", false);
         }
       }
       wr.out(")", false);
@@ -62200,13 +62292,19 @@ class RangerPHPClassWriter  extends RangerGenericClassWriter {
         wr.out("(", false);
         ctx.setInExpr();
       }
+      this.phpRefPrepare(ctx);
+      let spread = false;
       // Loop start
       for ( let i = 0; i < args.children.length; i++) {
         var arg = args.children[i];
         if ( i > 0 ) {
           wr.out(", ", false);
         }
-        this.WalkNode(arg, ctx, wr);
+        const byRef = ( typeof(this.phpRefKeys[((("m:" + method.vref) + ":") + i)] ) != "undefined" && Object.prototype.hasOwnProperty.call(this.phpRefKeys, (("m:" + method.vref) + ":") + i) );
+        spread = this.phpWriteArg(arg, byRef, spread, ctx, wr);
+      }
+      if ( spread ) {
+        wr.out("]", false);
       }
       ctx.unsetInExpr();
       wr.out(")", false);
@@ -62230,6 +62328,7 @@ class RangerPHPClassWriter  extends RangerGenericClassWriter {
         }
       }
     }
+    this.phpRefPrepare(ctx);
     if ( this.wrote_header == false ) {
       wr.out("<?php ", true);
       wr.out("", true);
@@ -112651,7 +112750,7 @@ class VirtualCompiler  {
         res.ctx = appCtx;
         return res;
       }
-      if ( ((appCtx.targetLangName == "cpp" || appCtx.targetLangName == "rust") || appCtx.targetLangName == "swift6") || appCtx.targetLangName == "go" ) {
+      if ( (((appCtx.targetLangName == "cpp" || appCtx.targetLangName == "rust") || appCtx.targetLangName == "swift6") || appCtx.targetLangName == "go") || appCtx.targetLangName == "php" ) {
         cli.stepWithDetail(
           3,
           "Static analysis",

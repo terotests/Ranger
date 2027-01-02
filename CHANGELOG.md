@@ -34,6 +34,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in a class was declared `int` in C++ (the initial value's type won).
 - **C++: `get` on a map of a fixed-width value** returned `std::optional<int>`;
   it now returns the map's own value type.
+- **PHP: a function that grows or changes an array or map parameter** changed
+  a copy, because PHP arrays are values: `push out x` in a static function was
+  lost to the caller. Such a parameter is now `&$out` (the static analysis
+  that already finds them for Go and Swift runs for PHP too; a method decides
+  by name, so an override keeps its parent's signature), and an argument that
+  is not a variable goes through `...[ ]`. `tests/compiler-php-array-params.test.ts`.
+- **Java: an enum variant's i64 payload** was `Long` in its constructor, which
+  an `int` argument cannot fill; it is `long`.
 
 ## [4.3.3]
 

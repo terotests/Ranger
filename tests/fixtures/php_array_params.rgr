@@ -1,0 +1,50 @@
+class Bag {
+  def items:[string]
+  fn fill:void (out:[string] m:[string:int]) {
+    push out "m"
+    set m "k" 1
+  }
+  sfn add:int (out:[string] x:string) {
+    push out x
+    return (array_length out)
+  }
+  sfn twice:void (out:[string]) {
+    Bag.add(out "a")
+    Bag.add(out "b")
+  }
+}
+class Maker {
+  Constructor (first:[string]) {
+    push first "made"
+  }
+  fn n:int () {
+    return 1
+  }
+}
+class Sub extends Bag {
+  fn fill:void (out:[string] m:[string:int]) {
+    push out "sub"
+  }
+}
+class Main {
+  sfn empty:[string] () {
+    def e:[string]
+    return e
+  }
+  sfn m@(main):void () {
+    def l:[string]
+    Bag.add(l "x")
+    Bag.twice(l)
+    def mk:Maker (new Maker(l))
+    print (to_string ((array_length l) + (mk.n())))
+    def b:Bag (new Bag())
+    def m:[string:int]
+    b.fill(l m)
+    def s:Bag (new Sub())
+    s.fill(l m)
+    def fresh:int (Bag.add(Main.empty() "y"))
+    print ((join l ",") + " " + (to_string (array_length (keys m))) + " " + (to_string fresh))
+    Bag.add(b.items "z")
+    print ((to_string (array_length b.items)) + " " + (to_string (array_length (keys m))))
+  }
+}
