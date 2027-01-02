@@ -630,6 +630,15 @@ public class RgJson {
         k_name = node.eval_key_type
       }
     }
+    ; an enum variant's i64 payload comes here as a reference to the alias
+    if ((t_name == "i64") && (v_type != RangerNodeType.Integer)) {
+      if (node.hasFlag("optional")) {
+        wr.out("Long" false)
+      } {
+        wr.out("long" false)
+      }
+      return
+    }
 
     if (node.hasFlag("optional")) {
       ;wr.addImport("java.util.Optional")

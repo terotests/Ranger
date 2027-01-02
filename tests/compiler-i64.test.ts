@@ -39,7 +39,7 @@ const RGR_EXPECTED = [
   "gt",
   "eq",
 ].join("\n");
-const RS_EXPECTED = ["-9214364837600034815", "12345678901234567 1", "12345678901", "gt"].join("\n");
+const RS_EXPECTED = ["-9214364837600034815", "12345678901234567 1", "12345678901", "gt", "7 1 t"].join("\n");
 
 type Target = { lang: string; ok: boolean; file: string; exec: (dir: string, main: string) => string };
 const TARGETS: Target[] = [

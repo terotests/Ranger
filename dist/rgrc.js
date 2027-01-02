@@ -31226,6 +31226,14 @@ class RangerJava7ClassWriter  extends RangerGenericClassWriter {
         k_name = node.eval_key_type;
       }
     }
+    if ( t_name == "i64" && v_type != 3 ) {
+      if ( node.hasFlag("optional") ) {
+        wr.out("Long", false);
+      } else {
+        wr.out("long", false);
+      }
+      return;
+    }
     if ( node.hasFlag("optional") ) {
       switch (v_type ) { 
         case 20 : 

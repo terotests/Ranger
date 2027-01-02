@@ -1,5 +1,17 @@
 use ranger::prelude::*;
 
+pub enum Val {
+    Int(long),
+    Text(string),
+}
+
+fn show(v: &Val) -> string {
+    match v {
+        Val::Int(n) => format!("{}", n),
+        Val::Text(s) => s.clone(),
+    }
+}
+
 pub struct Acc {
     pub total: long,
     pub n: int,
@@ -28,4 +40,8 @@ fn main() {
     let k: long = 12345678901;
     println!("{}", k);
     if q > 9007199254740992 { println!("gt"); }
+    let small: int = 7;
+    let v = Val::Int(small as long);
+    let w = Val::Int(1);
+    println!("{} {} {}", show(&v), show(&w), show(&Val::Text("t".to_string())));
 }
