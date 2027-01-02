@@ -33,6 +33,7 @@ Import "RangerAppFunctionDesc.rgr"
 Import "RangerAppClassDesc.rgr"
 Import "./ast/CodeNode.rgr"
 Import "RangerAppWriterContext.rgr"
+Import "TTypeRegistry.rgr"
 
 class CppValueClassAnalysis {
 
@@ -256,6 +257,10 @@ class CppValueClassAnalysis {
         ok = true
       }
       if ((tn == "int") || (tn == "double") || (tn == "boolean") || (tn == "char")) {
+        ok = true
+      }
+      ; i64, u8, f32 ...: a number whatever its width
+      if ((TTypeRegistry.isIntAlias(tn)) || (TTypeRegistry.isFloatAlias(tn))) {
         ok = true
       }
       if (ctx.isEnumDefined(tn)) {

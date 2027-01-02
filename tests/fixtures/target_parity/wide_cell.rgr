@@ -1,0 +1,62 @@
+; A small unchanging class with an i64 field is a value in C++, like one with
+; only an int, and a map finds keys that differ in their last characters.
+class Cell {
+  def kind:int 0
+  def n:i64 0
+  def text:string ""
+}
+
+class Cells {
+  sfn num:Cell (n:i64) {
+    def c:Cell (new Cell)
+    c.kind = 1
+    c.n = n
+    return c
+  }
+  sfn str:Cell (s:string) {
+    def c:Cell (new Cell)
+    c.kind = 2
+    c.text = s
+    return c
+  }
+  sfn show:string (c:Cell) {
+    if (c.kind == 1) { return ("" + c.n) }
+    return c.text
+  }
+}
+
+class Main {
+  sfn main:void () {
+    def row:[Cell]
+    push row (Cells.num(9000000000))
+    push row (Cells.str("a text longer than the small string buffer"))
+    def copy:[Cell]
+    for row c:Cell i {
+      push copy c
+    }
+    set_at copy 0 (Cells.num(((itemAt row 0).n + 1)))
+    print (Cells.show((itemAt row 0)) + " " + Cells.show((itemAt copy 0)))
+    print (Cells.show((itemAt copy 1)))
+
+    def places:[string:int]
+    def k:int 0
+    while (k < 3000) {
+      set places ("Titem" + k) k
+      k = (k + 1)
+    }
+    set places "Titem7" 70000
+    def sum:int 0
+    def missing:int 0
+    k = 0
+    while (k < 6000) {
+      def key:string ("Titem" + k)
+      if (has places key) {
+        sum = (sum + (unwrap (get places key)))
+      } {
+        missing = (missing + 1)
+      }
+      k = (k + 1)
+    }
+    print ((("" + sum) + " ") + missing)
+  }
+}

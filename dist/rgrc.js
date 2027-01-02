@@ -35295,6 +35295,9 @@ class CppValueClassAnalysis  {
       if ( ((tn == "int" || tn == "double") || tn == "boolean") || tn == "char" ) {
         ok = true;
       }
+      if ( TTypeRegistry.isIntAlias(tn) || TTypeRegistry.isFloatAlias(tn) ) {
+        ok = true;
+      }
       if ( ctx.isEnumDefined(tn) ) {
         ok = true;
       }
@@ -39965,6 +39968,7 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
         wr.addImport("<string_view>");
         wr.addImport("<vector>");
         wr.addImport("<cstring>");
+        wr.addImport("<cstdint>");
         wr.addImport("<stdexcept>");
         wr.out("// String hashing for the map below. std::hash<std::string> is", true);
         wr.out("// _Hash_bytes, an out-of-line MurmurHash in libstdc++ that costs a call", true);
@@ -39990,7 +39994,8 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
         wr.out("        h = ((h << 5) | (h >> (8 * sizeof(size_t) - 5))) ^ (size_t)(unsigned char)p[i]; h *= K;", true);
         wr.out("        i++;", true);
         wr.out("    }", true);
-        wr.out("    return h;", true);
+        wr.out("    // the low bits pick the place, and a multiply carries only upwards", true);
+        wr.out("    return h ^ (h >> (4 * sizeof(size_t)));", true);
         wr.out("}", true);
         wr.out("// Any other key type keeps the standard hash; only strings are hot.", true);
         wr.out("template<typename K> struct rg_key_hash {", true);
@@ -40009,7 +40014,8 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
         wr.out("    typedef K key_type;", true);
         wr.out("    typedef V mapped_type;", true);
         wr.out("    std::vector<std::pair<K, V>> entries;", true);
-        wr.out("    std::vector<int32_t> index_;", true);
+        wr.out("    struct rg_place { int32_t at; uint32_t hash; };", true);
+        wr.out("    std::vector<rg_place> index_;", true);
         wr.out("    typedef typename std::vector<std::pair<K, V>>::iterator iterator;", true);
         wr.out("    typedef typename std::vector<std::pair<K, V>>::const_iterator const_iterator;", true);
         wr.out("    iterator begin() { return entries.begin(); }", true);
@@ -40021,21 +40027,23 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
         wr.out("    void rehash_() {", true);
         wr.out("        size_t cap = 8;", true);
         wr.out("        while (cap < (entries.size() + 1) * 2) { cap <<= 1; }", true);
-        wr.out("        index_.assign(cap, -1);", true);
+        wr.out("        index_.assign(cap, rg_place{-1, 0});", true);
         wr.out("        for (size_t i = 0; i < entries.size(); i++) {", true);
-        wr.out("            size_t h = rg_key_hash<K>{}(entries[i].first) & (cap - 1);", true);
-        wr.out("            while (index_[h] != -1) { h = (h + 1) & (cap - 1); }", true);
-        wr.out("            index_[h] = (int32_t)i;", true);
+        wr.out("            size_t f = rg_key_hash<K>{}(entries[i].first);", true);
+        wr.out("            size_t h = f & (cap - 1);", true);
+        wr.out("            while (index_[h].at != -1) { h = (h + 1) & (cap - 1); }", true);
+        wr.out("            index_[h] = rg_place{(int32_t)i, (uint32_t)f};", true);
         wr.out("        }", true);
         wr.out("    }", true);
         wr.out("    int32_t slot_(const K& k) const {", true);
         wr.out("        if (index_.empty()) { return -1; }", true);
         wr.out("        size_t mask = index_.size() - 1;", true);
-        wr.out("        size_t h = rg_key_hash<K>{}(k) & mask;", true);
+        wr.out("        size_t f = rg_key_hash<K>{}(k);", true);
+        wr.out("        size_t h = f & mask;", true);
         wr.out("        while (true) {", true);
-        wr.out("            int32_t s = index_[h];", true);
+        wr.out("            int32_t s = index_[h].at;", true);
         wr.out("            if (s == -1) { return -1; }", true);
-        wr.out("            if (entries[(size_t)s].first == k) { return s; }", true);
+        wr.out("            if (index_[h].hash == (uint32_t)f && entries[(size_t)s].first == k) { return s; }", true);
         wr.out("            h = (h + 1) & mask;", true);
         wr.out("        }", true);
         wr.out("    }", true);
@@ -40065,11 +40073,12 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
         wr.out("    int32_t slot_sv_(std::string_view k) const {", true);
         wr.out("        if (index_.empty()) { return -1; }", true);
         wr.out("        size_t mask = index_.size() - 1;", true);
-        wr.out("        size_t h = rg_hash_bytes(k.data(), k.size()) & mask;", true);
+        wr.out("        size_t f = rg_hash_bytes(k.data(), k.size());", true);
+        wr.out("        size_t h = f & mask;", true);
         wr.out("        while (true) {", true);
-        wr.out("            int32_t s = index_[h];", true);
+        wr.out("            int32_t s = index_[h].at;", true);
         wr.out("            if (s == -1) { return -1; }", true);
-        wr.out("            if (entries[(size_t)s].first.compare(k) == 0) { return s; }", true);
+        wr.out("            if (index_[h].hash == (uint32_t)f && entries[(size_t)s].first.compare(k) == 0) { return s; }", true);
         wr.out("            h = (h + 1) & mask;", true);
         wr.out("        }", true);
         wr.out("    }", true);
@@ -40105,9 +40114,10 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
         wr.out("            rehash_();", true);
         wr.out("        } else {", true);
         wr.out("            size_t mask = index_.size() - 1;", true);
-        wr.out("            size_t h = rg_key_hash<K>{}(k) & mask;", true);
-        wr.out("            while (index_[h] != -1) { h = (h + 1) & mask; }", true);
-        wr.out("            index_[h] = (int32_t)(entries.size() - 1);", true);
+        wr.out("            size_t f = rg_key_hash<K>{}(k);", true);
+        wr.out("            size_t h = f & mask;", true);
+        wr.out("            while (index_[h].at != -1) { h = (h + 1) & mask; }", true);
+        wr.out("            index_[h] = rg_place{(int32_t)(entries.size() - 1), (uint32_t)f};", true);
         wr.out("        }", true);
         wr.out("        return entries.back().second;", true);
         wr.out("    }", true);
@@ -82815,7 +82825,7 @@ class CLIConsole  {
     this.inputFile = "";
     this.outputFile = "";
     this.targetLanguage = "";
-    this.compilerVersion = "4.4.0";
+    this.compilerVersion = "4.4.1";
     this.useColors = ((typeof process !== "undefined" && process.stdout && process.stdout.isTTY) || false);
     this.startTime = Date.now();
   }

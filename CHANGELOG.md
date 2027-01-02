@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.4.1]
+
+### Changed
+
+- **C++: maps with string keys no longer pile up.** The place of a key came
+  from the low bits of a multiply, which carries only upwards, so keys that
+  differ in their last characters (`item123`, `item124`) started at the same
+  place and a lookup walked past the others. The high bits now take part, and
+  the map keeps each key's hash beside its place, so another key is passed
+  without reading it.
+- **C++: a small unchanging class with an `i64` (or `u8`, `f32` …) field is a
+  value**, as one with `int` already was. Before, the field's type made every
+  object a heap object. With both, 2,000 `UPDATE`s through an index in Taulu
+  (`.rgr` source) take less than half the time.
+
 ## [4.4.0]
 
 ### Added
