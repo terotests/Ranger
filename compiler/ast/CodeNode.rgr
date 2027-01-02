@@ -125,6 +125,7 @@ class CodeNode {
   ; Rust static analysis - for pre-evaluating method args to avoid borrow conflicts
   def rust_needs_preevaluate@(rare):boolean false
   def rust_preevaluated_args@(optional rare):[CodeNode]
+  def cpp_arm_label@(rare):string ""     ; C++: the label of this `if`'s then block, which a jump goes to (cpp/CppIntChain)
   def rust_use_tmpvar@(rare):string ""   ; If non-empty, use this temp variable instead of evaluating
   def rust_is_tail_return@(rare):boolean false  ; last statement of a fn body: emit a tail expression, not `return x;`
 

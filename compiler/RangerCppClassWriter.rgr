@@ -4,6 +4,7 @@ Import "EnumAnalysis.rgr"
 Import "TraitAnalysis.rgr"
 Import "CppValueAnalysis.rgr"
 Import "CppReadOnly.rgr"
+Import "cpp/CppIntChain.rgr"
 Import "ForLoopAnalysis.rgr"
 
 class RangerCppClassWriter {
@@ -2542,7 +2543,86 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
     }
   }
 
+  ; `#[inline(always)]` of a Rust function (RustLower: @(inline_always)):
+  ; clang and gcc inline by size, and leave a small accessor of an
+  ; interpreter's loop a call in one function and not in the next
+  def inlineMacro:boolean false
+  fn cppWriteInlineHint:void (variant:RangerAppFunctionDesc wr:CodeWriter) {
+    if (null? variant.nameNode) {
+      return
+    }
+    def nn:CodeNode (unwrap variant.nameNode)
+    if ((nn.hasFlag("inline_always")) == false) {
+      return
+    }
+    if (inlineMacro == false) {
+      inlineMacro = true
+      def u:CodeWriter (wr.getTag("utilities"))
+      u.out("#if defined(__GNUC__) || defined(__clang__)" true)
+      u.out("#define RG_INLINE __attribute__((always_inline))" true)
+      u.out("#else" true)
+      u.out("#define RG_INLINE" true)
+      u.out("#endif" true)
+    }
+    wr.out("RG_INLINE " false)
+  }
+
+  def armCount:int 0
+
+  ; `if c {..} {..}`, as Lang.rgr's template writes it for the other brace
+  ; languages; a long chain on one number gets a jump ahead of it
+  ; (cpp/CppIntChain.rgr)
+  fn cppWriteIfElse:void (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
+    if (node.cpp_arm_label == "") {
+      def chain (new CppIntChain)
+      if (chain.read(node)) {
+        wr.out("switch (" false)
+        this.cppWriteOperand((itemAt chain.varNodes 0) ctx wr)
+        wr.out(") {" false)
+        for chain.values x:int i {
+          def owner:CodeNode (itemAt chain.owners i)
+          if (owner.cpp_arm_label == "") {
+            armCount = armCount + 1
+            owner.cpp_arm_label = ("rg_arm" + armCount)
+          }
+          wr.out((((((" case " + x) + ": goto ") + owner.cpp_arm_label) + ";")) false)
+        }
+        wr.out(" default: break; }" true)
+      }
+    }
+    def label:string ""
+    if (node.cpp_arm_label != "") {
+      label = ((" " + node.cpp_arm_label) + ":;")
+    }
+    wr.out("if ( " false)
+    this.cppWriteOperand((node.getSecond()) ctx wr)
+    wr.out(((" ) {" + label)) false)
+    wr.indent(1)
+    wr.newline()
+    def thenCtx:RangerAppWriterContext (ctx.fork())
+    thenCtx.restartExpressionLevel()
+    this.WalkNode((itemAt node.children 2) thenCtx wr)
+    wr.indent(-1)
+    wr.newline()
+    wr.out("}" false)
+    if ((array_length node.children) > 3) {
+      wr.out(" else {" false)
+      wr.indent(1)
+      wr.newline()
+      def elseCtx:RangerAppWriterContext (ctx.fork())
+      elseCtx.restartExpressionLevel()
+      this.WalkNode((itemAt node.children 3) elseCtx wr)
+      wr.indent(-1)
+      wr.out("}" false)
+    }
+    wr.newline()
+  }
+
   fn cppWriteIf:void (node:CodeNode ctx:RangerAppWriterContext wr:CodeWriter) {
+    if (((array_length node.children) > 3) || (node.cpp_arm_label != "")) {
+      this.cppWriteIfElse(node ctx wr)
+      return
+    }
     def condition:CodeNode (node.getSecond())
     def body:CodeNode (itemAt node.children 2)
 
@@ -4711,6 +4791,7 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
       }
       ; wr.out("static " false)
       wr.out(tplPrefix false)
+      this.cppWriteInlineHint(variant wr)
       this.writeReturnTypeDef(variant ctx wr)
       wr.out(" " false)
       wr.out(((" " + clRef) + "::") false)
@@ -4730,6 +4811,7 @@ namespace std { template <> struct hash<rg_rcstr> { size_t operator()(const rg_r
       def mVs:RangerAppMethodVariants (get cl.method_variants fnVar)
       for mVs.variants variant:RangerAppFunctionDesc i {
         wr.out(tplPrefix false)
+        this.cppWriteInlineHint(variant wr)
         this.writeReturnTypeDef(variant ctx wr)
         ;this.writePtr((unwrap variant.nameNode ) ctx wr)
         wr.out(" " false)

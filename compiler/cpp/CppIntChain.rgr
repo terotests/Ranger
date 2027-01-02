@@ -1,0 +1,153 @@
+; SPDX-License-Identifier: MIT
+
+; CppIntChain.rgr
+;
+; `if (op == 0) {..} {if (op == 4) {..} {if ((op == 6) || (op == 7)) ..` --
+; what a Rust `match` on a number becomes (and what a dispatch loop written in
+; Ranger looks like). clang and gcc turn a short chain into a jump table, but
+; give up on a long one in a big function: the interpreter loop of CEr tested
+; its 64 opcodes in several runs of compares. So the C++ writer puts the jump
+; there itself, ahead of the chain:
+;
+;   switch (op) { case 0: goto rg_arm1; case 4: goto rg_arm2; ... default: break; }
+;   if ( op == 0 ) { rg_arm1:;
+;     ...
+;   } else {
+;     if ( op == 4 ) { rg_arm2:;
+;
+; The chain stays as it was and is what runs for any other value, so the
+; order of the tests and an `else` at the end keep their meaning, and a
+; `break` or `continue` in an arm is still the loop's. An else block holds
+; nothing but the next `if`, so no jump passes a declaration.
+
+Import "../RangerAppParamDesc.rgr"
+Import "../ast/CodeNode.rgr"
+
+class CppIntChain {
+
+  ; the tested variable, the numbers and the `if` node each belongs to
+  def varName:string ""
+  def varNodes:[CodeNode]
+  def values:[int]
+  def owners:[CodeNode]
+  def seen:[int:boolean]
+
+  ; fewer tests than this stay a plain chain
+  sfn minCases:int () {
+    return 8
+  }
+
+  fn strip:CodeNode (node:CodeNode) {
+    def n:CodeNode node
+    while (n.expression && ((array_length n.children) == 1)) {
+      n = (n.getFirst())
+    }
+    return n
+  }
+
+  ; the variable of `v == 3` or `(v == 3) || (v == 4)` when that is all the
+  ; condition is, its numbers added to `found`; "" when it is not
+  fn testedVar:string (cond:CodeNode found:[int]) {
+    def c:CodeNode (this.strip(cond))
+    if (c.expression == false) {
+      return ""
+    }
+    if ((array_length c.children) != 3) {
+      return ""
+    }
+    def op:CodeNode (c.getFirst())
+    def a:CodeNode (itemAt c.children 1)
+    def b:CodeNode (itemAt c.children 2)
+    if (op.vref == "||") {
+      def va:string (this.testedVar(a found))
+      if (va == "") {
+        return ""
+      }
+      def vb:string (this.testedVar(b found))
+      if (va != vb) {
+        return ""
+      }
+      return va
+    }
+    if (op.vref != "==") {
+      return ""
+    }
+    def l:CodeNode (this.strip(a))
+    def r:CodeNode (this.strip(b))
+    if (l.expression || r.expression) {
+      return ""
+    }
+    if ((l.value_type != RangerNodeType.VRef) || (r.value_type != RangerNodeType.Integer)) {
+      return ""
+    }
+    if (((array_length l.ns) > 1) || ((indexOf l.vref ".") >= 0)) {
+      return ""
+    }
+    if (l.hasParamDesc == false) {
+      return ""
+    }
+    def pdOpt@(optional):RangerAppParamDesc l.paramDesc
+    if (null? pdOpt) {
+      return ""
+    }
+    def pd:RangerAppParamDesc (unwrap pdOpt)
+    def nnOpt@(optional):CodeNode pd.nameNode
+    if (null? nnOpt) {
+      return ""
+    }
+    def nn:CodeNode (unwrap nnOpt)
+    if ((nn.type_name != "int") || (nn.hasFlag("optional"))) {
+      return ""
+    }
+    push found r.int_value
+    if ((array_length varNodes) == 0) {
+      push varNodes l
+    }
+    return l.vref
+  }
+
+  ; Reads the chain that starts at `node`; true when it is worth a jump.
+  fn read:boolean (node:CodeNode) {
+    def cur:CodeNode node
+    def more:boolean true
+    while more {
+      more = false
+      def n:int (array_length cur.children)
+      if (n < 3) {
+        break
+      }
+      def fc:CodeNode (cur.getFirst())
+      if (fc.vref != "if") {
+        break
+      }
+      def found:[int]
+      def v:string (this.testedVar((cur.getSecond()) found))
+      if (v == "") {
+        break
+      }
+      if (varName == "") {
+        varName = v
+      }
+      if (v != varName) {
+        break
+      }
+      for found x:int i {
+        if (false == (has seen x)) {
+          set seen x true
+          push values x
+          push owners cur
+        }
+      }
+      if (n < 4) {
+        break
+      }
+      def els:CodeNode (itemAt cur.children 3)
+      if ((array_length els.children) != 1) {
+        break
+      }
+      cur = (itemAt els.children 0)
+      more = true
+    }
+    return ((array_length values) >= (CppIntChain.minCases()))
+  }
+}

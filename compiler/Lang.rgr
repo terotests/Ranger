@@ -5277,6 +5277,7 @@ def r_div_f64(a, b):
                 rust ( "if  " (e 1) " {" I nl (block 2) i nl "}" (ifa 3) " else {" I nl (block 3) i "}" nl)
                 go ( "if  " (e 1) " {" I nl (block 2) i nl "}" (ifa 3) " else {" I nl (block 3) i "}" nl)
                 python ( "if " (e 1) ":" I nl (block 2) i nl "else:" I nl (block 3) i nl)
+                cpp ((custom _))
                 * ( "if ( " (e 1) " ) {" I nl (block 2) i nl "}" (ifa 3) " else {" I nl (block 3) i "}" nl)
             }
         }        
