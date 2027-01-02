@@ -222,14 +222,21 @@ class CppValueClassAnalysis {
   ; be a value however widely it is shared -- the sharing verdict asks whether
   ; an object is aliased, and here aliasing has no effect.
   ;
-  ; Only small objects qualify (numbers, booleans, chars, enums and at most two
-  ; strings): a copy then costs about what a count up and down does, and the
-  ; allocation, the count and the pointer to follow are gone.
+  ; Only small objects qualify (numbers, booleans, chars, enums, at most two
+  ; strings, and what another object or a union is held by): a copy then costs
+  ; about what a count up and down does, and the allocation, the count and the
+  ; pointer to follow are gone.
+  ;
+  ; RsRes_*, the Rust lowering's `Result<T, E>`, is filled, returned and taken
+  ; apart once, so it is moved and never copied: its value may be anything.
   def frozenName:string ""
   def frozenWrites:[string:int]
   def frozenReason:string ""
 
-  fn smallFrozenFields:boolean (cl:RangerAppClassDesc) {
+  fn smallFrozenFields:boolean (cl:RangerAppClassDesc ctx:RangerAppWriterContext) {
+    if (startsWith cl.name "RsRes_") {
+      return true
+    }
     def strings:int 0
     def total:int 0
     for cl.variables cv:RangerAppParamDesc cvi {
@@ -251,11 +258,78 @@ class CppValueClassAnalysis {
       if ((tn == "int") || (tn == "double") || (tn == "boolean") || (tn == "char")) {
         ok = true
       }
+      if (ctx.isEnumDefined(tn)) {
+        ok = true
+      }
+      if ((ok == false) && (ctx.isDefinedClass(tn)) && ((nn.hasFlag("weak")) == false)) {
+        ok = (this.heldInFrozen((ctx.findClass(tn))))
+      }
       if (ok == false) {
         return false
       }
     }
     return ((total > 0) && (total <= 6) && (strings <= 2))
+  }
+
+  ; May a frozen object hold one of these? Not a record or a Copy struct: that
+  ; is a value whose fields are written in place, through the object that
+  ; holds it, and a copy of the holder would miss the write.
+  fn heldInFrozen:boolean (cl:RangerAppClassDesc) {
+    if (cl.is_system || cl.is_trait || cl.is_interface || cl.is_template || cl.is_type_param || cl.is_operator_class || cl.is_system_union || (cl.name == "Any")) {
+      return false
+    }
+    if cl.is_record {
+      return false
+    }
+    return ((cl.is_copy == false) || cl.cpp_frozen)
+  }
+
+  ; Would a `from` held by value contain a `target`? Collections hold their
+  ; elements elsewhere. Only classes that may become values are entered.
+  fn containsClass:boolean (from:RangerAppClassDesc target:string seen:[string:boolean] ctx:RangerAppWriterContext) {
+    if (from.name == target) {
+      return true
+    }
+    if (has seen from.name) {
+      return false
+    }
+    set seen from.name true
+    if from.is_union {
+      for from.is_union_of cn:string cni {
+        if (ctx.isDefinedClass(cn)) {
+          if (this.containsClass((ctx.findClass(cn)) target seen ctx)) {
+            return true
+          }
+        }
+      }
+      return false
+    }
+    for from.variables cv:RangerAppParamDesc cvi {
+      if (!null? cv.nameNode) {
+        def nn:CodeNode (unwrap cv.nameNode)
+        if (((strlen nn.array_type) == 0) && ((strlen nn.key_type) == 0) && (ctx.isDefinedClass(nn.type_name))) {
+          if (this.containsClass((ctx.findClass(nn.type_name)) target seen ctx)) {
+            return true
+          }
+        }
+      }
+    }
+    return false
+  }
+
+  fn holdsItself:boolean (cl:RangerAppClassDesc ctx:RangerAppWriterContext) {
+    def seen:[string:boolean]
+    for cl.variables cv:RangerAppParamDesc cvi {
+      if (!null? cv.nameNode) {
+        def nn:CodeNode (unwrap cv.nameNode)
+        if (((strlen nn.array_type) == 0) && ((strlen nn.key_type) == 0) && (ctx.isDefinedClass(nn.type_name))) {
+          if (this.containsClass((ctx.findClass(nn.type_name)) cl.name seen ctx)) {
+            return true
+          }
+        }
+      }
+    }
+    return false
   }
 
   ; The class that owns the field a path ends in: `a.b.kind` -> the class of b.
@@ -420,11 +494,14 @@ class CppValueClassAnalysis {
 
   ; "" when the class is frozen, else why not.
   fn notFrozen:string (cl:RangerAppClassDesc ctx:RangerAppWriterContext) {
-    if ((this.smallFrozenFields(cl)) == false) {
+    if ((this.smallFrozenFields(cl ctx)) == false) {
       return "not a few numbers and strings"
     }
     if (((array_length cl.methods) > 0) || (!null? cl.constructor_fn)) {
       return "it has methods"
+    }
+    if (this.holdsItself(cl ctx)) {
+      return "it holds one of its own type"
     }
     frozenName = cl.name
     frozenReason = ""
@@ -537,6 +614,7 @@ class CppValueClassAnalysis {
       ; a small value like a Rust Copy struct: an optional one is a
       ; std::optional, and it is defined before the classes that hold it
       cl.is_copy = true
+      cl.cpp_frozen = true
     }
     return ""
   }
@@ -587,6 +665,7 @@ class CppValueClassAnalysis {
         }
       } {
         cl.is_copy = wasCopy
+        cl.cpp_frozen = false
         if diag {
           if (cl.is_record || cl.is_copy || ((array_length cl.variables) > 0)) {
             print ((("ownership[cpp] class " + cl.name) + " -> shared_ptr (") + (reason + ")"))
@@ -620,6 +699,53 @@ class CppValueClassAnalysis {
       }
     }
     return ""
+  }
+
+  ; The small copied classes, each after the classes it holds by value: C++
+  ; has to know the size of a member. `byValue` has every class that a member
+  ; of that type holds in place.
+  fn definitionOrder:[string] (byValue:[string:boolean] ctx:RangerAppWriterContext) {
+    def out:[string]
+    def done:[string:boolean]
+    for (keys byValue) cn:string cni {
+      def cl:RangerAppClassDesc (ctx.findClass(cn))
+      if cl.is_copy {
+        this.orderInto(cn byValue done out ctx)
+      }
+    }
+    return out
+  }
+
+  fn orderInto:void (cn:string byValue:[string:boolean] done:[string:boolean] out:[string] ctx:RangerAppWriterContext) {
+    if ((has done cn) || ((ctx.isDefinedClass(cn)) == false)) {
+      return
+    }
+    set done cn true
+    def cl:RangerAppClassDesc (ctx.findClass(cn))
+    if cl.is_union {
+      for cl.is_union_of mn:string mni {
+        if (has byValue mn) {
+          this.orderInto(mn byValue done out ctx)
+        }
+      }
+      return
+    }
+    for cl.variables cv:RangerAppParamDesc cvi {
+      if (!null? cv.nameNode) {
+        def nn:CodeNode (unwrap cv.nameNode)
+        if (((strlen nn.array_type) == 0) && ((strlen nn.key_type) == 0)) {
+          if (ctx.isDefinedClass(nn.type_name)) {
+            def fc:RangerAppClassDesc (ctx.findClass(nn.type_name))
+            if (fc.is_union || (has byValue nn.type_name)) {
+              this.orderInto(nn.type_name byValue done out ctx)
+            }
+          }
+        }
+      }
+    }
+    if (has byValue cn) {
+      push out cn
+    }
   }
 
   fn isValue:boolean (className:string ctx:RangerAppWriterContext) {

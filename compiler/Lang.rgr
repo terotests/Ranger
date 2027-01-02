@@ -8728,7 +8728,8 @@ func r_str_from_code(_ cp: Int) -> String {
 // A code point is not a byte. Truncating one to `char` turns every character
 // past ASCII into a stray control byte, so the point is encoded as UTF-8 —
 // which is what every other target this compiles to already produces.
-std::string r_str_from_code(int cp) {
+inline std::string r_str_from_code(int cp) {
+    if ((unsigned)cp < 0x80) { return std::string(1, (char)cp); }
     std::string out;
     if (cp < 0) { return out; }
     if (cp < 0x80) {
@@ -8787,7 +8788,8 @@ func r_str_from_code(_ cp: Int) -> String {
 // A code point is not a byte. Truncating one to `char` turns every character
 // past ASCII into a stray control byte, so the point is encoded as UTF-8 —
 // which is what every other target this compiles to already produces.
-std::string r_str_from_code(int cp) {
+inline std::string r_str_from_code(int cp) {
+    if ((unsigned)cp < 0x80) { return std::string(1, (char)cp); }
     std::string out;
     if (cp < 0) { return out; }
     if (cp < 0x80) {
@@ -8825,7 +8827,8 @@ std::string r_str_from_code(int cp) {
 // A code point is not a byte. Truncating one to `char` turns every character
 // past ASCII into a stray control byte, so the point is encoded as UTF-8 —
 // which is what every other target this compiles to already produces.
-std::string r_str_from_code(int cp) {
+inline std::string r_str_from_code(int cp) {
+    if ((unsigned)cp < 0x80) { return std::string(1, (char)cp); }
     std::string out;
     if (cp < 0) { return out; }
     if (cp < 0x80) {
@@ -10431,7 +10434,7 @@ func r_index_of ( arr:" (typeof 1)  " , elem: " (typeof 2) ") -> Int { " nl I
         push    cmdPush@(moves@( 2 1 ) ):void  ( array@(mutates):[T] item:T ) { 
             templates {
                 ranger ( nl "push " (e 1) " " (e 2) "" nl)
-                 cpp ( (e 1) ".push_back( "(e 2)"  );")
+                 cpp ( (custom _) )
                  swift3 ( (e 1) ".append(" (e 2)")")
                  ; Custom, so an item pushed into an array of a sealable
                  ; union is wrapped in its enum case, as an assignment or a
@@ -10461,7 +10464,7 @@ func r_index_of ( arr:" (typeof 1)  " , elem: " (typeof 2) ") -> Int { " nl I
             templates {
                 ranger ( nl "pushString " (e 1) " " (e 2) "" nl)
                 rust ( (e 1) ".push(" (e 2) ".to_string());" )
-                cpp ( (e 1) ".push_back( " (e 2) "  );")
+                cpp ( (custom _) )
                 swift3 ( (e 1) ".append(" (e 2) ")")
                 swift6 ( (e 1) ".append(" (e 2) ")")
                 php ( "array_push(" (e 1) ", " (e 2 ) ");")

@@ -3920,6 +3920,7 @@ class RangerAppClassDesc  extends RangerAppParamDesc {
     this.is_trait = false;
     this.is_record = false;
     this.is_copy = false;
+    this.cpp_frozen = false;
     this.is_operator_class = false;
     this.is_generic_instance = false;
     this.is_union = false;
@@ -35092,7 +35093,10 @@ class CppValueClassAnalysis  {
     }
     return reason;
   };
-  smallFrozenFields (cl) {
+  smallFrozenFields (cl, ctx) {
+    if ( cl.name.startsWith("RsRes_") ) {
+      return true;
+    }
     let strings = 0;
     let total = 0;
     // Loop start
@@ -35115,11 +35119,74 @@ class CppValueClassAnalysis  {
       if ( ((tn == "int" || tn == "double") || tn == "boolean") || tn == "char" ) {
         ok = true;
       }
+      if ( ctx.isEnumDefined(tn) ) {
+        ok = true;
+      }
+      if ( (ok == false && ctx.isDefinedClass(tn)) && nn.hasFlag("weak") == false ) {
+        ok = this.heldInFrozen(ctx.findClass(tn));
+      }
       if ( ok == false ) {
         return false;
       }
     }
     return (total > 0 && total <= 6) && strings <= 2;
+  };
+  heldInFrozen (cl) {
+    if ( ((((((cl.is_system || cl.is_trait) || cl.is_interface) || cl.is_template) || cl.is_type_param) || cl.is_operator_class) || cl.is_system_union) || cl.name == "Any" ) {
+      return false;
+    }
+    if ( cl.is_record ) {
+      return false;
+    }
+    return cl.is_copy == false || cl.cpp_frozen;
+  };
+  containsClass (from, target, seen, ctx) {
+    if ( from.name == target ) {
+      return true;
+    }
+    if ( ( typeof(seen[from.name] ) != "undefined" && Object.prototype.hasOwnProperty.call(seen, from.name) ) ) {
+      return false;
+    }
+    seen[from.name] = true;
+    if ( from.is_union ) {
+      // Loop start
+      for ( const cn of from.is_union_of) {
+        if ( ctx.isDefinedClass(cn) ) {
+          if ( this.containsClass(ctx.findClass(cn), target, seen, ctx) ) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+    // Loop start
+    for ( const cv of from.variables) {
+      if ( (typeof(cv.nameNode) !== "undefined" && cv.nameNode != null )  ) {
+        const nn = cv.nameNode;
+        if ( (nn.array_type.length == 0 && nn.key_type.length == 0) && ctx.isDefinedClass(nn.type_name) ) {
+          if ( this.containsClass(ctx.findClass(nn.type_name), target, seen, ctx) ) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  };
+  holdsItself (cl, ctx) {
+    let seen = {};
+    // Loop start
+    for ( let cvi = 0; cvi < cl.variables.length; cvi++) {
+      var cv = cl.variables[cvi];
+      if ( (typeof(cv.nameNode) !== "undefined" && cv.nameNode != null )  ) {
+        const nn = cv.nameNode;
+        if ( (nn.array_type.length == 0 && nn.key_type.length == 0) && ctx.isDefinedClass(nn.type_name) ) {
+          if ( this.containsClass(ctx.findClass(nn.type_name), cl.name, seen, ctx) ) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
   };
   pathOwner (node) {
     const n = node.nsp.length;
@@ -35272,11 +35339,14 @@ class CppValueClassAnalysis  {
     }
   };
   notFrozen (cl, ctx) {
-    if ( this.smallFrozenFields(cl) == false ) {
+    if ( this.smallFrozenFields(cl, ctx) == false ) {
       return "not a few numbers and strings";
     }
     if ( cl.methods.length > 0 || ((typeof(cl.constructor_fn) !== "undefined" && cl.constructor_fn != null ) ) ) {
       return "it has methods";
+    }
+    if ( this.holdsItself(cl, ctx) ) {
+      return "it holds one of its own type";
     }
     this.frozenName = cl.name;
     this.frozenReason = "";
@@ -35371,6 +35441,7 @@ class CppValueClassAnalysis  {
     }
     if ( frozen ) {
       cl.is_copy = true;
+      cl.cpp_frozen = true;
     }
     return "";
   };
@@ -35435,6 +35506,7 @@ class CppValueClassAnalysis  {
           }
         } else {
           cl.is_copy = wasCopy;
+          cl.cpp_frozen = false;
           if ( diag ) {
             if ( (cl.is_record || cl.is_copy) || cl.variables.length > 0 ) {
               console.log((("ownership[cpp] class " + cl.name) + " -> shared_ptr (") + (reason + ")"));
@@ -35465,6 +35537,55 @@ class CppValueClassAnalysis  {
       }
     }
     return "";
+  };
+  definitionOrder (byValue, ctx) {
+    let out = [];
+    let done = {};
+    // Loop start
+    {
+      const __rg_list = Object.keys(byValue);
+      for ( let cni = 0; cni < __rg_list.length; cni++) {
+        var cn = __rg_list[cni];
+        const cl = ctx.findClass(cn);
+        if ( cl.is_copy ) {
+          this.orderInto(cn, byValue, done, out, ctx);
+        }
+      }
+    }
+    return out;
+  };
+  orderInto (cn, byValue, done, out, ctx) {
+    if ( ( typeof(done[cn] ) != "undefined" && Object.prototype.hasOwnProperty.call(done, cn) ) || ctx.isDefinedClass(cn) == false ) {
+      return;
+    }
+    done[cn] = true;
+    const cl = ctx.findClass(cn);
+    if ( cl.is_union ) {
+      // Loop start
+      for ( const mn of cl.is_union_of) {
+        if ( ( typeof(byValue[mn] ) != "undefined" && Object.prototype.hasOwnProperty.call(byValue, mn) ) ) {
+          this.orderInto(mn, byValue, done, out, ctx);
+        }
+      }
+      return;
+    }
+    // Loop start
+    for ( const cv of cl.variables) {
+      if ( (typeof(cv.nameNode) !== "undefined" && cv.nameNode != null )  ) {
+        const nn = cv.nameNode;
+        if ( nn.array_type.length == 0 && nn.key_type.length == 0 ) {
+          if ( ctx.isDefinedClass(nn.type_name) ) {
+            const fc = ctx.findClass(nn.type_name);
+            if ( fc.is_union || ( typeof(byValue[nn.type_name] ) != "undefined" && Object.prototype.hasOwnProperty.call(byValue, nn.type_name) ) ) {
+              this.orderInto(nn.type_name, byValue, done, out, ctx);
+            }
+          }
+        }
+      }
+    }
+    if ( ( typeof(byValue[cn] ) != "undefined" && Object.prototype.hasOwnProperty.call(byValue, cn) ) ) {
+      out.push(cn);
+    }
   };
   isValue (className, ctx) {
     if ( className.length == 0 ) {
@@ -35805,10 +35926,145 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
     }
     return false;
   };
+  cppMarkFieldTaken (p, node, ctx) {
+    const own = p.nameNode;
+    if ( ((own.value_type == 6 || own.value_type == 7) || own.hasFlag("optional")) || ctx.isDefinedClass(own.type_name) == false ) {
+      return;
+    }
+    if ( this.cppIsValueClass(ctx.findClass(own.type_name), ctx) == false ) {
+      return;
+    }
+    const name = node.getSecond().vref;
+    const block = node.parent;
+    let last = -1;
+    let i = block.children.indexOf(node) + 1;
+    if ( i < 1 ) {
+      return;
+    }
+    const from = i;
+    while (i < block.children.length) {
+      if ( this.cppMentions(block.children[i], name) ) {
+        last = i;
+      }
+      i = i + 1;
+    };
+    if ( last < 0 ) {
+      return;
+    }
+    const use = block.children[last];
+    const op = use.getVRefAt(0);
+    const n = use.children.length;
+    if ( ((op == "def" || op == "=") || op == "push") && n == 3 || op == "return" && n == 2 ) {
+      const value = use.children[(n - 1)];
+      if ( ((value.expression || value.ns.length != 2) || value.nsp.length != 2) || value.ns[0] != name ) {
+        return;
+      }
+      if ( n == 3 ) {
+        const target = use.getSecond();
+        if ( (this.cppMentions(target, name) || target.hasFlag("refmut")) || target.hasFlag("weak") ) {
+          return;
+        }
+      }
+      const field = value.nsp[1];
+      if ( (field.nameNode == null) ) {
+        return;
+      }
+      const fn1 = field.nameNode;
+      if ( ((fn1.value_type != 6 && fn1.value_type != 7) && fn1.type_name != "string") && ctx.isDefinedClass(fn1.type_name) == false ) {
+        return;
+      }
+      i = from;
+      while (i < last) {
+        if ( this.cppNamesField(block.children[i], name, value.ns[1]) ) {
+          return;
+        }
+        i = i + 1;
+      };
+      value.cpp_moved_here = true;
+    }
+  };
+  cppIsFilledLater (node) {
+    const named = node.getSecond();
+    if ( named.vref.startsWith("rs__v") == false ) {
+      return false;
+    }
+    let init = node.getThird();
+    while (init.expression && init.children.length == 1) {
+      init = init.getFirst();
+    };
+    if ( init.expression == false || init.children.length == 0 ) {
+      return false;
+    }
+    const head = init.getFirst();
+    const n = head.ns.length;
+    return n == 2 && head.ns[1] == "zeroOf";
+  };
+  cppConstructorSets (cl, field) {
+    if ( (cl.constructor_fn == null) || cl.extends_classes.length > 0 ) {
+      return false;
+    }
+    const cf = cl.constructor_fn;
+    if ( (cf.fnBody == null) ) {
+      return false;
+    }
+    const body = cf.fnBody;
+    // Loop start
+    for ( const st of body.children) {
+      if ( st.children.length != 3 || st.getVRefAt(0) != "=" ) {
+        return false;
+      }
+      const from = st.getThird();
+      let isParam = false;
+      // Loop start
+      for ( const cp of cf.params) {
+        if ( from.expression == false && cp.name == from.vref ) {
+          isParam = true;
+        }
+      }
+      if ( isParam == false ) {
+        return false;
+      }
+      const to = st.getSecond();
+      if ( to.vref == "this." + field || to.vref == field ) {
+        return true;
+      }
+    }
+    return false;
+  };
+  cppTakesWhole (st, name) {
+    if ( st.children.length != 3 ) {
+      return false;
+    }
+    const dn = st.getSecond();
+    const v = st.getThird();
+    if ( ((dn.hasFlag("place") || dn.hasFlag("borrow")) || dn.hasFlag("refmut")) || dn.hasFlag("weak") ) {
+      return false;
+    }
+    return (v.expression == false && v.vref == name) && v.ns.length < 2;
+  };
+  cppNamesField (node, name, field) {
+    const n = node.ns.length;
+    if ( n > 1 ) {
+      if ( node.ns[0] == name && node.ns[1] == field ) {
+        return true;
+      }
+    }
+    if ( node.vref == name && n < 2 ) {
+      return true;
+    }
+    // Loop start
+    for ( const ch of node.children) {
+      if ( this.cppNamesField(ch, name, field) ) {
+        return true;
+      }
+    }
+    return false;
+  };
   cppMarkLastUse (p, node, ctx) {
     if ( (((p.nameNode == null) || p.is_class_variable) || p.is_captured) || (node.parent == null) ) {
       return;
     }
+    this.cppMarkFieldTaken(p, node, ctx);
     const own = p.nameNode;
     if ( ((own.value_type != 6 && own.value_type != 7) && own.type_name != "string") && ctx.isDefinedClass(own.type_name) == false ) {
       return;
@@ -35822,16 +36078,27 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
     if ( at < 0 ) {
       return;
     }
+    let inPlace = true;
+    if ( ctx.isDefinedClass(own.type_name) ) {
+      const ocl = ctx.findClass(own.type_name);
+      inPlace = ocl.is_union || this.cppIsValueClass(ocl, ctx);
+    }
     let last = -1;
     let i = at + 1;
     while (i < block.children.length) {
       const st = block.children[i];
       if ( this.cppMentions(st, name) ) {
         last = i;
-        if ( st.getVRefAt(0) == "def" ) {
+        if ( st.getVRefAt(0) == "def" && this.cppTakesWhole(st, name) == false ) {
           const dn = st.getSecond();
           if ( (((dn.value_type == 6 || dn.value_type == 7) || dn.hasFlag("place")) || dn.hasFlag("borrow")) || dn.hasFlag("refmut") ) {
             return;
+          }
+          if ( (inPlace && ctx.isDefinedClass(dn.type_name)) && st.children.length == 3 ) {
+            const from = st.getThird();
+            if ( ((from.hasFnCall || from.has_call) || from.hasNewOper) == false ) {
+              return;
+            }
           }
         }
       }
@@ -35845,7 +36112,7 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
       return;
     }
     const op = use.getVRefAt(0);
-    if ( op != "push" && op != "=" ) {
+    if ( (op != "push" && op != "=") && op != "def" ) {
       return;
     }
     const value = use.getThird();
@@ -36008,7 +36275,13 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
     wr.out("// The trade this flag buys: a pointer copied ACROSS THREADS corrupts the", true);
     wr.out("// count silently rather than crashing. Opt-in for that reason.", true);
     wr.out("#include <cstddef>", true);
+    wr.out("#include <cstdint>", true);
+    wr.out("#include <cstring>", true);
+    wr.out("#include <initializer_list>", true);
     wr.out("#include <new>", true);
+    wr.out("#include <tuple>", true);
+    wr.out("#include <variant>", true);
+    wr.out("#include <vector>", true);
     wr.out("#include <type_traits>", true);
     wr.out("#include <utility>", true);
     wr.out("template<class T> struct rg_plain : std::true_type {};", true);
@@ -36087,6 +36360,80 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
     wr.out("template<class T> using rg_weak_ptr = typename rg_kind<T, rg_plain<T>::value>::weak;", true);
     wr.out("template<class T> using rg_esft = typename rg_kind<T, rg_plain<T>::value>::self;", true);
     wr.out("template<class T, class... A> inline rg_ptr<T> rg_make(A&&... a) { return rg_kind<T, rg_plain<T>::value>::make(std::forward<A>(a)...); }", true);
+    this.writeCppUnionPrelude(wr);
+  };
+  writeCppUnionPrelude (wr) {
+    wr.out("// Room for four at once: most lists hold a few, and growing 1, 2, 4 copies twice.", true);
+    wr.out("template<class T, class U> inline void rg_push(std::vector<T>& v, U&& x) {", true);
+    wr.out("  if (v.capacity() == 0 && sizeof(T) <= 128) { v.reserve(4); }", true);
+    wr.out("  v.push_back(std::forward<U>(x));", true);
+    wr.out("}", true);
+    wr.out("// A closed union whose cases are one-word pointers or plain scalars. A", true);
+    wr.out("// std::variant goes through a table of functions to copy, move and destroy", true);
+    wr.out("// the case it holds; here a move is a copy of bytes and a copy adds one to", true);
+    wr.out("// the count. std::get and std::holds_alternative read it like a variant.", true);
+    wr.out("template<class T> struct rg_is_rc : std::false_type {};", true);
+    wr.out("template<class T> struct rg_is_rc<rg_rc<T>> : std::true_type {};", true);
+    wr.out("template<class... A> class rg_union {", true);
+    wr.out("  static constexpr size_t most(std::initializer_list<size_t> v) { size_t m = 0; for (size_t x : v) { if (x > m) { m = x; } } return m; }", true);
+    wr.out("  template<class T> static constexpr int at() { int i = 0, r = -1; ((std::is_same<T, A>::value ? (void)(r < 0 ? r = i++ : i++) : (void)i++), ...); return r; }", true);
+    wr.out("  static constexpr uint64_t counted() { uint64_t m = 0; int i = 0; ((m |= (uint64_t)(rg_is_rc<A>::value ? 1 : 0) << i++), ...); return m; }", true);
+    wr.out("  alignas(A...) unsigned char b[most({sizeof(A)...})];", true);
+    wr.out("  unsigned char k;", true);
+    wr.out("  rg_counts* held() const noexcept { void* q; std::memcpy(&q, b, sizeof q); return q ? (rg_counts*)((char*)q - sizeof(rg_counts)) : nullptr; }", true);
+    wr.out("  bool rc() const noexcept { return (counted() >> k) & 1; }", true);
+    wr.out("#if defined(__GNUC__)", true);
+    wr.out("  __attribute__((noinline))", true);
+    wr.out("#endif", true);
+    wr.out("  void end() noexcept { int i = 0; ((i++ == k ? ((A*)(void*)b)->~A() : (void)0), ...); }", true);
+    wr.out("  void drop() noexcept { if (rc()) { if (rg_counts* c = held()) { if (c->strong == 1) { end(); } else { c->strong--; } } } }", true);
+    wr.out("  void take(const rg_union& o) noexcept { std::memcpy(b, o.b, sizeof b); k = o.k; }", true);
+    wr.out("  public :", true);
+    wr.out("  rg_union() : k(0) { new ((void*)b) typename std::tuple_element<0, std::tuple<A...>>::type(); }", true);
+    wr.out("  rg_union(const rg_union& o) noexcept { take(o); if (rc()) { if (rg_counts* c = held()) { c->strong++; } } }", true);
+    wr.out("  rg_union(rg_union&& o) noexcept { take(o); o.k = 63; }", true);
+    wr.out("  template<class T, class D = typename std::decay<T>::type, class = typename std::enable_if<(std::is_same<D, A>::value || ...)>::type>", true);
+    wr.out("  rg_union(T&& v) : k((unsigned char)at<D>()) {", true);
+    wr.out("    static_assert(((rg_is_rc<A>::value || std::is_trivially_copyable<A>::value) && ...) && sizeof...(A) < 63, \"rg_union case\");", true);
+    wr.out("    new ((void*)b) D(std::forward<T>(v));", true);
+    wr.out("  }", true);
+    wr.out("  rg_union& operator=(const rg_union& o) noexcept { rg_union t(o); return *this = std::move(t); }", true);
+    wr.out("  rg_union& operator=(rg_union&& o) noexcept { if (this != &o) { if (!rc() || held() == nullptr) { take(o); o.k = 63; return *this; } rg_union was(std::move(*this)); take(o); o.k = 63; } return *this; }", true);
+    wr.out("  ~rg_union() { drop(); }", true);
+    wr.out("  size_t index() const noexcept { return k; }", true);
+    wr.out("  template<class T> bool is() const noexcept { return k == at<T>(); }", true);
+    wr.out("  template<class T> T& as() { if (k != at<T>()) { throw std::bad_variant_access(); } return *(T*)(void*)b; }", true);
+    wr.out("  template<class T> const T& as() const { if (k != at<T>()) { throw std::bad_variant_access(); } return *(const T*)(const void*)b; }", true);
+    wr.out("};", true);
+    wr.out("namespace std {", true);
+    wr.out("  template<class T, class... A> inline bool holds_alternative(const rg_union<A...>& v) noexcept { return v.template is<T>(); }", true);
+    wr.out("  template<class T, class... A, class = enable_if_t<(is_same<T, A>::value || ...)>> inline T& get(rg_union<A...>& v) { return v.template as<T>(); }", true);
+    wr.out("  template<class T, class... A, class = enable_if_t<(is_same<T, A>::value || ...)>> inline const T& get(const rg_union<A...>& v) { return v.template as<T>(); }", true);
+    wr.out("  template<class T, class... A, class = enable_if_t<(is_same<T, A>::value || ...)>> inline T get(rg_union<A...>&& v) { return std::move(v.template as<T>()); }", true);
+    wr.out("}", true);
+  };
+  cppUnionIsPlain (ucl, ctx) {
+    if ( this.cpp_single_thread == false || ucl.name == "Any" ) {
+      return false;
+    }
+    let cnt = 0;
+    // Loop start
+    for ( const mn of ucl.is_union_of) {
+      if ( ctx.isDefinedClass(mn) == false ) {
+        return false;
+      }
+      const mc = ctx.findClass(mn);
+      if ( mc.isNormalClass() ) {
+        cnt = cnt + 1;
+        if ( this.cppInHierarchy(mc, ctx) ) {
+          return false;
+        }
+        if ( mc.is_system || this.cppValues.isValue(mn, ctx) ) {
+          return false;
+        }
+      }
+    }
+    return cnt > 0 && cnt < 60;
   };
   lineEnding () {
     return ";";
@@ -36386,6 +36733,14 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
   };
   cppEmitArgRef (wr) {
     const code = "template <class T> inline T& rg_arg_ref(T&& v) { return v; }\n";
+    const p_write = wr.getTag("utilities");
+    if ( ( typeof(p_write.compiledTags[code] ) != "undefined" && Object.prototype.hasOwnProperty.call(p_write.compiledTags, code) ) == false ) {
+      p_write.raw(code, true);
+      p_write.compiledTags[code] = true;
+    }
+  };
+  cppEmitSame (wr) {
+    const code = "#include <cstring>\n#include <string_view>\n#if defined(__GNUC__)\n__attribute__((always_inline))\n#endif\ninline bool rg_same(std::string_view a, std::string_view b) { return a.size() == b.size() && std::memcmp(a.data(), b.data(), b.size()) == 0; }\n";
     const p_write = wr.getTag("utilities");
     if ( ( typeof(p_write.compiledTags[code] ) != "undefined" && Object.prototype.hasOwnProperty.call(p_write.compiledTags, code) ) == false ) {
       p_write.raw(code, true);
@@ -37519,7 +37874,7 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
       }
       if ( node.children.length > 2 ) {
         const initNode = node.getThird();
-        if ( initNode.hasNewOper ) {
+        if ( initNode.hasNewOper || initNode.cpp_moved_here ) {
           useCppRef = false;
         }
         if ( initNode.hasFnCall ) {
@@ -37549,7 +37904,7 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
       }
       wr.out(" ", false);
       wr.out(p.compiledName, false);
-      if ( node.children.length > 2 ) {
+      if ( node.children.length > 2 && this.cppIsFilledLater(node) == false ) {
         wr.out(" = ", false);
         ctx.setInExpr();
         const value = node.getThird();
@@ -37952,18 +38307,38 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
       }
       svI = svI + 1;
     };
-    wr.out("(std::string_view(", false);
+    this.cppEmitSame(wr);
+    wr.out("(", false);
+    if ( cmd == "!=" ) {
+      wr.out("!", false);
+    }
+    wr.out("rg_same(std::string_view(", false);
     ctx.setInExpr();
     this.WalkNode(exprN, ctx, wr);
     ctx.unsetInExpr();
     const svEsc = this.escapeCppTrigraphs(this.EncodeString(litN, ctx, wr));
-    wr.out(((") " + cmd) + " std::string_view(\"") + svEsc, false);
-    wr.out(("\", " + svLen) + "))", false);
+    wr.out("), std::string_view(\"" + svEsc, false);
+    wr.out(("\", " + svLen) + ")))", false);
     return true;
   };
   CustomOperator (node, ctx, wr) {
     const fc = node.getFirst();
     const cmd = fc.vref;
+    if ( cmd == "push" || cmd == "pushString" ) {
+      if ( this.cpp_single_thread ) {
+        wr.out("rg_push(", false);
+        this.cppWriteOperand(node.getSecond(), ctx, wr);
+        wr.out(", ", false);
+        this.cppWriteOperand(node.getThird(), ctx, wr);
+        wr.out(");", true);
+        return;
+      }
+      this.cppWriteOperand(node.getSecond(), ctx, wr);
+      wr.out(".push_back( ", false);
+      this.cppWriteOperand(node.getThird(), ctx, wr);
+      wr.out("  );", true);
+      return;
+    }
     if ( cmd == "for" ) {
       this.cppWriteForLoop(node, ctx, wr);
       return;
@@ -39241,7 +39616,11 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
             }
           }));
         }
-        wr.out("typedef std::variant<", false);
+        if ( this.cppUnionIsPlain(item, ctx) ) {
+          wr.out("typedef rg_union<", false);
+        } else {
+          wr.out("typedef std::variant<", false);
+        }
         wr.indent(1);
         let cnt = 0;
         operatorsOf.forEach_4(item.is_union_of, ((item, index) => { 
@@ -39558,7 +39937,21 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
       wr.out("// header definitions", true);
       wr.createTag("c++TraitDefs");
       this.strConstWr = wr.createTag("c++StringConsts");
-      wr.createTag("c++CopyHeader");
+      let byValue = {};
+      const rootCtx = ctx.getRoot();
+      for( var vci in rootCtx.definedClasses) {
+        if(rootCtx.definedClasses.hasOwnProperty(vci)) {
+          var vcl = rootCtx.definedClasses[vci] 
+          if ( this.cppIsValueClass(vcl, ctx) ) {
+            byValue[vcl.name] = true;
+          }
+        }
+      };
+      const order = this.cppValues.definitionOrder(byValue, ctx);
+      // Loop start
+      for ( const vn of order) {
+        wr.createTag("c++Copy_" + vn);
+      }
       wr.createTag("c++Header");
       wr.out("", true);
       wr.out("int __g_argc;", true);
@@ -39581,8 +39974,8 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
     }
     const classWriter = orig_wr.getTag("c++ClassDefs");
     let headerWriter = orig_wr.getTag("c++Header");
-    if ( cl.is_copy && this.cppIsValueClass(cl, ctx) ) {
-      headerWriter = orig_wr.getTag("c++CopyHeader");
+    if ( orig_wr.hasTag("c++Copy_" + cl.name) ) {
+      headerWriter = orig_wr.getTag(("c++Copy_" + cl.name));
     }
     const projectName = "project";
     const tplPrefix = this.cppTemplatePrefix(cl, ctx);
@@ -39639,6 +40032,9 @@ class RangerCppClassWriter  extends RangerGenericClassWriter {
         }
         if ( (cl.name.startsWith("RsRes_") && pvar.name == "v") && valueNode.expression ) {
           skipDefaultInit = true;
+        }
+        if ( skipDefaultInit == false ) {
+          skipDefaultInit = this.cppConstructorSets(cl, pvar.name);
         }
         if ( skipDefaultInit == false ) {
           wr.out(("this->" + pvar.compiledName) + " = ", false);
@@ -82077,7 +82473,7 @@ class CLIConsole  {
     this.inputFile = "";
     this.outputFile = "";
     this.targetLanguage = "";
-    this.compilerVersion = "4.3.2";
+    this.compilerVersion = "4.3.3";
     this.useColors = ((typeof process !== "undefined" && process.stdout && process.stdout.isTTY) || false);
     this.startTime = Date.now();
   }

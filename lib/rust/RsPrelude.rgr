@@ -2852,6 +2852,14 @@ class RsBytes {
     def parts:[string]
     def n:int (buffer_length b)
     def i:int 0
+    while ((i < n) && ((buffer_get b i) < 128)) {
+      i = i + 1
+    }
+    if (i == n) {
+      ; plain ASCII reads the same on every target
+      return (buffer_to_string b)
+    }
+    i = 0
     while (i < n) {
       def c:int (buffer_get b i)
       def need:int 0

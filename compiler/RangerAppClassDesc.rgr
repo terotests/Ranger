@@ -61,6 +61,8 @@ class RangerAppClassDesc {
   def is_record:boolean false
   ; @(copy): a Rust Copy struct of scalars (RustLower.isScalarCopyStruct)
   def is_copy:boolean false
+  ; CppValueAnalysis made it a copied value: no field is written once it is filled
+  def cpp_frozen:boolean false
   def is_operator_class false
   def is_generic_instance false
   def is_union false
